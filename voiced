@@ -357,7 +357,9 @@ except Exception:
 for d in devices:
     hardware = d.get("hardwareProperties", {})
     connection = d.get("connectionProperties", {})
-    if hardware.get("deviceType") not in ("iPhone", "iPad") or connection.get("pairingState") != "paired":
+    # devicectl lists the simulators too (reality "simulated"); they are offered from simctl below.
+    if (hardware.get("reality") != "physical" or hardware.get("deviceType") not in ("iPhone", "iPad")
+            or connection.get("pairingState") != "paired"):
         continue
     # transportType says how the iPhone can be reached right now, over USB (wired) or Wi-Fi
     # (localNetwork), and is missing while it cannot. tunnelState only says whether a debugging
