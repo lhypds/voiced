@@ -836,6 +836,15 @@ struct ContentView: View {
                                 // An outline, as in the microphone, rather than a grey screen.
                                 .symbolRenderingMode(.monochrome)
                                 .foregroundStyle(MobileTheme.accent)
+                                // No machine connected: a broken link inside the screen.
+                                .overlay {
+                                    if model.macLink.connectedName == nil {
+                                        Image(systemName: "personalhotspot.slash")
+                                            .font(.system(size: 7, weight: .semibold))
+                                            .foregroundStyle(MobileTheme.accent)
+                                            .offset(y: -1)
+                                    }
+                                }
                                 .frame(width: 44, height: 44)
                                 .contentShape(Rectangle())
                         }

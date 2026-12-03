@@ -579,6 +579,15 @@ struct ContentView: View {
                 // An outline, as in the record button, rather than a grey screen.
                 .symbolRenderingMode(.monochrome)
                 .foregroundStyle(Theme.accent)
+                // No machine connected: a broken link inside the screen.
+                .overlay {
+                    if controller.macLink.connectedName == nil {
+                        Image(systemName: "personalhotspot.slash")
+                            .font(.system(size: 7, weight: .semibold))
+                            .foregroundStyle(Theme.accent)
+                            .offset(y: -1)
+                    }
+                }
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
