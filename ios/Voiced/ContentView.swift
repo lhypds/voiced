@@ -45,6 +45,7 @@ struct RaisedButtonStyle: ButtonStyle {
 struct ContentView: View {
     @EnvironmentObject private var model: MobileTranscriber
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.displayScale) private var displayScale
     @State private var showSettings = false
     @State private var showMachines = false
     /// The line being edited in its own card, from the card's menu, and the text being typed.
@@ -836,13 +837,12 @@ struct ContentView: View {
                                 // An outline, as in the microphone, rather than a grey screen.
                                 .symbolRenderingMode(.monochrome)
                                 .foregroundStyle(MobileTheme.accent)
-                                // No machine connected: a broken link inside the screen.
+                                // No machine connected: a one-pixel line across the screen, from
+                                // its top left corner to its bottom right.
                                 .overlay {
                                     if model.macLink.connectedName == nil {
-                                        Image(systemName: "personalhotspot.slash")
-                                            .font(.system(size: 7, weight: .semibold))
-                                            .foregroundStyle(MobileTheme.accent)
-                                            .offset(y: -1)
+                                        ScreenSlash()
+                                            .stroke(MobileTheme.accent, lineWidth: 1 / displayScale)
                                     }
                                 }
                                 .frame(width: 44, height: 44)
@@ -1099,6 +1099,18 @@ private struct MobileTranslationTasks: ViewModifier {
                     await translator.serve(session, for: pair)
                 }
             }
+        }
+    }
+}
+
+/// The diagonal of the screen of the "laptopcomputer" symbol, from its top left inner corner to
+/// its bottom right, in the symbol's bounds. The fractions are where the screen's inside is,
+/// measured from the symbol drawn large.
+struct ScreenSlash: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path { path in
+            path.move(to: CGPoint(x: rect.minX + rect.width * 0.220, y: rect.minY + rect.height * 0.161))
+            path.addLine(to: CGPoint(x: rect.minX + rect.width * 0.777, y: rect.minY + rect.height * 0.806))
         }
     }
 }

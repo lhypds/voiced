@@ -277,7 +277,7 @@ public final class PhoneInputSender: ObservableObject {
                                                    line: mode == .claude ? line : nil,
                                                    record: mode == .claude ? record : nil,
                                                    history: mode == .claude && history?.isEmpty == false ? history : nil),
-                        completion: .contentProcessed { _ in })
+                        completion: sent(on: connection))
         return true
     }
 
@@ -285,8 +285,16 @@ public final class PhoneInputSender: ObservableObject {
     @discardableResult
     public func send(_ command: ClaudeRunCommand) -> Bool {
         guard let connection, connectedName != nil else { return false }
-        connection.send(content: PhoneInput.encode(command), completion: .contentProcessed { _ in })
+        connection.send(content: PhoneInput.encode(command), completion: sent(on: connection))
         return true
+    }
+
+    /// A send that fails means the connection is no longer of use.
+    private func sent(on connection: NWConnection) -> NWConnection.SendCompletion {
+        .contentProcessed { [weak self] error in
+            guard error != nil else { return }
+            Task { @MainActor in self?.lose(connection) }
+        }
     }
 
     /// The latest run for a transcript line.
@@ -337,10 +345,16 @@ public final class PhoneInputSender: ObservableObject {
             ?? results.first { machines[Self.name(of: $0.endpoint)]?.platform != .windows }
             ?? results.first
         guard let result else { return }
-        let connection = NWConnection(to: result.endpoint, using: .tcp)
+        let connection = NWConnection(to: result.endpoint, using: Self.parameters)
         let name = Self.name(of: result.endpoint)
         connection.stateUpdateHandler = { [weak self] state in
             Task { @MainActor in self?.update(connection, name: name, state: state) }
+        }
+        // A connection whose network is gone (Wi-Fi turned off, out of range) stays ready while TCP
+        // retries, so sentences would seem sent: it counts as lost as soon as it cannot be used.
+        connection.viabilityUpdateHandler = { [weak self] viable in
+            guard !viable else { return }
+            Task { @MainActor in self?.lose(connection) }
         }
         self.connection = connection
         connectionName = name
@@ -377,12 +391,30 @@ public final class PhoneInputSender: ObservableObject {
         case .ready:
             connectedName = name
         case .failed, .cancelled, .waiting:
-            connection.cancel()
-            dropConnection()
-            scheduleRetry { $0.connectIfIdle() }
+            lose(connection)
         default:
             break
         }
+    }
+
+    /// Gives up `connection`, if it is still the one in use, and looks for the Mac again.
+    private func lose(_ connection: NWConnection) {
+        guard self.connection === connection else { return }
+        connection.cancel()
+        dropConnection()
+        scheduleRetry { $0.connectIfIdle() }
+    }
+
+    /// TCP with keepalive, so a Mac that went away without closing the connection (asleep, off the
+    /// network) is noticed within seconds rather than when TCP finally gives up.
+    private static var parameters: NWParameters {
+        let tcp = NWProtocolTCP.Options()
+        tcp.connectionTimeout = 5
+        tcp.enableKeepalive = true
+        tcp.keepaliveIdle = 5
+        tcp.keepaliveInterval = 2
+        tcp.keepaliveCount = 3
+        return NWParameters(tls: nil, tcp: tcp)
     }
 
     private func dropConnection() {
