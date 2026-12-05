@@ -21,6 +21,16 @@ Recognition languages: auto detect, Chinese, English, Japanese, Korean, Spanish,
 
 Interface languages: English, Chinese, Japanese, French, Spanish, German. The system language is used by default, or English when it is not one of these.
 
+## Install
+
+To install the latest release of the macOS app (macOS 14 or later, Apple Silicon) into `/Applications`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/lhypds/voiced/master/get.sh | sh
+```
+
+Run it again to upgrade. `sh -s -- --version 1.0.0` pins a release, `--prefix DIR` installs somewhere else, and `--uninstall` removes the app. The voiced service and the `voiced` command are not in the release: build them from a clone, as described below.
+
 ## Build and run
 
 Requires macOS 14 or later. Apple Silicon is recommended. `./setup.sh` installs what the build needs: the Xcode command line tools, Rust for the voiced service, and Claude Code for Run mode if you want it (the iOS app also needs Xcode, from the App Store). On Windows only the voiced service runs: `setup.bat`, then `install.bat`, which also installs a `voiced` command with the service's commands alone (see [service/README.md](service/README.md)).
