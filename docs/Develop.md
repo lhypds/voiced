@@ -19,7 +19,7 @@ voiced stop    [all | service | macos | ios] [device]
 
 `voiced macos build` builds the app at `macos/.build/Voiced.app`. `voiced ios start` (or `restart`) asks for a connected iPhone or a simulator, then builds, installs and starts the app there; `voiced ios deploy` does the same on a paired, unlocked iPhone with Developer Mode on, without asking. `voiced service build` builds the service at `service/.build/voiced`; `voiced service restart` rebuilds it and restarts it under launchd.
 
-The macOS app is the Swift package in `macos/`. Run the commands below and in Release, Tests and Simulating live input from a file from that folder.
+The macOS app is the Swift package in `macos/`. Run the commands below and in Tests and Simulating live input from a file from that folder.
 
 ```sh
 swift build                 # debug build of all targets
@@ -33,13 +33,10 @@ The app icon in `Support/AppIcon.icns` is checked in. Run `Scripts/generate-icon
 ## Release
 
 ```sh
-./release.sh            # bump patch: 1.2.3 -> 1.2.4
-./release.sh minor      # bump minor: 1.2.3 -> 1.3.0
-./release.sh major      # bump major: 1.2.3 -> 2.0.0
-./release.sh 1.5.0      # set an explicit version
+./release.sh            # from the repository root
 ```
 
-The script reads `VERSION`, writes the new version to `VERSION` and `Support/Info.plist`, builds the app bundle, zips it, commits and tags `vX.Y.Z`, pushes, and creates a GitHub Release with the zip attached. It requires the `gh` CLI, a clean working tree on `master`, and `master` in sync with `origin/master`.
+The version is in `VERSION` at the repository root. The script compares it with the latest GitHub release: when it is higher it is released as is; when it is the same the script asks which segment to bump, then commits and pushes the new `VERSION`. Either way the version is written into `macos/Support/Info.plist` (committed if it changed). It then builds the Mac app and packages it twice — `Voiced-<version>-macos.zip` (a Voiced folder with Voiced.app and the README) and `Voiced-<version>-macos.dmg` (the same folder plus an Applications link to drag the app onto) — asks for release notes, tags `vX.Y.Z`, pushes the tag and creates the GitHub release with both files attached. It needs the `gh` CLI, logged in, and stops if a draft release exists.
 
 ## Tests
 

@@ -52,6 +52,10 @@ Icon?
 .env.*
 *.local
 
+# Release assets (release.sh removes them after uploading)
+/Voiced-*.zip
+/Voiced-*.dmg
+
 # Logs and temp files
 *.log
 *.tmp
