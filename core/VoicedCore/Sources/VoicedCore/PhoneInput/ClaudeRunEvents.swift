@@ -47,9 +47,12 @@ public struct ClaudeRun: Codable, Equatable, Identifiable, Sendable {
     public var pending: Pending?
     /// Left out of `run` events, which carry only the state.
     public var items: [ClaudeRunItem]?
+    /// The AI's one-sentence summary of how the run went, written on the device once it ended and
+    /// kept with the record; the Mac never sends it.
+    public var summary: String?
 
     public init(id: String, line: String?, text: String, folder: String, state: State, startedAt: Double? = nil,
-                endedAt: Double? = nil, pending: Pending? = nil, items: [ClaudeRunItem]? = []) {
+                endedAt: Double? = nil, pending: Pending? = nil, items: [ClaudeRunItem]? = [], summary: String? = nil) {
         self.id = id
         self.line = line
         self.text = text
@@ -59,6 +62,7 @@ public struct ClaudeRun: Codable, Equatable, Identifiable, Sendable {
         self.endedAt = endedAt
         self.pending = pending
         self.items = items
+        self.summary = summary
     }
 
     /// The tool in use right now: the last one called and not yet finished.

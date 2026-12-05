@@ -23,6 +23,8 @@ struct ClaudeRunCard: View {
     let labelWidth: CGFloat
     let stacked: Bool
     let connected: Bool
+    /// The AI's summary of the result, shown once the run has ended in place of what Claude wrote last.
+    var summary: String? = nil
     let open: () -> Void
     let command: (ClaudeRunCommand.Action) -> Void
 
@@ -75,7 +77,7 @@ struct ClaudeRunCard: View {
                 PendingRequest(pending: pending, connected: connected, command: command)
             } else if let tool = run.activeTool, let summary = tool.summary, !summary.isEmpty {
                 Text(summary).font(.system(.footnote, design: .monospaced)).foregroundStyle(.secondary).lineLimit(2)
-            } else if let text = lastText {
+            } else if let text = summary ?? lastText {
                 Text(text).font(.subheadline.bold()).foregroundStyle(MobileTheme.ink).lineLimit(run.state.isGoing ? 3 : 4)
             }
         }

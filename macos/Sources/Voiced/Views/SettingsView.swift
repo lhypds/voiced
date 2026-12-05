@@ -7,6 +7,7 @@ import WhisperKit
 enum SettingsSection: CaseIterable, Identifiable {
     case general
     case audioInput
+    case speech
     case recognition
     case translation
     case ai
@@ -18,6 +19,7 @@ enum SettingsSection: CaseIterable, Identifiable {
         switch self {
         case .general: "gearshape.fill"
         case .audioInput: "mic.fill"
+        case .speech: "speaker.wave.2.fill"
         case .recognition: "waveform"
         case .translation: "translate"
         case .ai: "sparkles"
@@ -30,6 +32,7 @@ enum SettingsSection: CaseIterable, Identifiable {
         switch self {
         case .general: Color(red: 0.55, green: 0.55, blue: 0.58)
         case .audioInput: Color(red: 0.94, green: 0.33, blue: 0.31)
+        case .speech: Color(red: 0.96, green: 0.58, blue: 0.20)
         case .recognition: Color(red: 0.25, green: 0.52, blue: 0.96)
         case .translation: Color(red: 0.30, green: 0.72, blue: 0.42)
         case .ai: Theme.aiAccent
@@ -41,6 +44,7 @@ enum SettingsSection: CaseIterable, Identifiable {
         switch self {
         case .general: strings.general
         case .audioInput: strings.audioInput
+        case .speech: strings.speech
         case .recognition: strings.recognition
         case .translation: strings.translation
         case .ai: strings.ai
@@ -155,6 +159,7 @@ struct SettingsView: View {
                     switch section {
                     case .general: generalPage
                     case .audioInput: audioInputPage
+                    case .speech: speechPage
                     case .recognition: recognitionPage
                     case .translation: translationPage
                     case .ai: aiPage
@@ -199,6 +204,7 @@ struct SettingsView: View {
                     .labelsHidden()
                     .toggleStyle(.switch)
             }
+
 
             Divider()
 
@@ -475,19 +481,96 @@ struct SettingsView: View {
                 .disabled(!controller.translationEnabled)
             }
 
-            Divider()
+        }
+    }
 
-            SettingsRow(title: strings.speakTranslation, hint: strings.speakTranslationHint) {
-                Toggle(strings.speakTranslation, isOn: $controller.speakTranslation)
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .disabled(!controller.translationEnabled)
-            }
-
-            // One voice per language translated into; each language keeps its own choice.
-            ForEach(controller.translationTargets) { language in
+    /// What is read aloud, ticked one by one as on the iPhone, and the voice for each language
+    /// read in. Apart from translation itself: turning translation off changes nothing here.
+    @ViewBuilder
+    private var speechPage: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(strings.readAloud)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 4)
+            SettingsGroup {
+                speechCheck(strings.translation, isOn: $controller.speakTranslation)
                 Divider()
-                speechVoiceRow(for: language)
+                speechCheck(strings.claudeSummary, isOn: $controller.readRunSummary)
+                Divider()
+                speechCheck(strings.aiSuggestion, isOn: $controller.speakHints)
+            }
+            Text(strings.readAloudHint)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 4)
+        }
+
+        // The translations' voices, one per language translated into, each keeping its own choice.
+        if controller.speakTranslation && !controller.translationTargets.isEmpty {
+            voiceGroup(strings.translationVoices) {
+                ForEach(Array(controller.translationTargets.enumerated()), id: \.element) { index, language in
+                    if index > 0 { Divider() }
+                    voiceRow(
+                        title: language.nativeName, language: language.code,
+                        selection: Binding(get: { controller.speechVoiceID(for: language) },
+                                           set: { controller.setSpeechVoiceID($0, for: language) }),
+                        preview: { controller.previewSpeechVoice(for: language) }
+                    )
+                }
+            }
+        }
+
+        // Claude summaries and AI hints each have voices of their own, apart from the translations'.
+        // The AI answers in the language spoken, so each kind has a voice per language the user
+        // adds; a language not added is read in its default voice.
+        ForEach(SpeechKind.allCases.filter(controller.speaks), id: \.self) { speech in
+            let languages = controller.voiceLanguages(for: speech)
+            voiceGroup(strings.voiceHeading(speech),
+                       footer: speech == .row ? strings.rowVoiceHint
+                           : controller.lockedAILanguage.map { strings.aiVoiceLockedHint($0.nativeName) } ?? strings.aiVoiceHint) {
+                ForEach(languages, id: \.self) { language in
+                    voiceRow(
+                        title: controller.languageName(language), language: language,
+                        selection: Binding(get: { controller.voiceID(for: speech, language: language) },
+                                           set: { controller.setVoiceID($0, for: speech, language: language) }),
+                        preview: { controller.previewVoice(for: speech, language: language) },
+                        // The interface language always keeps its row.
+                        remove: language == controller.appLanguage.code ? nil : { controller.removeVoiceLanguage(language, for: speech) }
+                    )
+                    Divider()
+                }
+                let remaining = controller.addableVoiceLanguages(for: speech)
+                Menu {
+                    ForEach(remaining, id: \.self) { language in
+                        Button(controller.languageName(language)) { controller.addVoiceLanguage(language, for: speech) }
+                    }
+                } label: {
+                    Label(strings.addVoiceLanguage, systemImage: "plus")
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .disabled(remaining.isEmpty)
+                .padding(.vertical, 10)
+            }
+        }
+    }
+
+    /// Voice rows on a card under a heading, as the ticks above are.
+    private func voiceGroup<Content: View>(_ title: String, footer: String? = nil, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 4)
+            SettingsGroup { content() }
+            if let footer {
+                Text(footer)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 4)
             }
         }
     }
@@ -554,18 +637,27 @@ struct SettingsView: View {
 
             Divider()
 
-            SettingsRow(title: strings.aiHintLanguage, hint: strings.aiHintLanguageHint) {
-                Picker(strings.aiHintLanguage, selection: $controller.aiHintLanguage) {
-                    Text(strings.sameAsInterfaceLanguage).tag(AppLanguage?.none)
-                    Divider()
-                    ForEach(AppLanguage.allCases) { language in
-                        Text(language.nativeName).tag(AppLanguage?.some(language))
-                    }
-                }
-                .labelsHidden()
-                .frame(maxWidth: 160, alignment: .trailing)
-                .disabled(!controller.aiHintsEnabled)
+            // Also holds Claude summaries, which are written apart from whether hints are on.
+            SettingsRow(title: strings.lockAIHintLanguage, hint: strings.lockAIHintLanguageHint) {
+                Toggle(strings.lockAIHintLanguage, isOn: $controller.aiHintLanguageLocked)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
             }
+
+            if controller.aiHintLanguageLocked {
+                Divider()
+
+                SettingsRow(title: strings.aiHintLanguage) {
+                    Picker(strings.aiHintLanguage, selection: $controller.aiHintLanguage) {
+                        ForEach(AppLanguage.allCases) { language in
+                            Text(language.nativeName).tag(language)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(maxWidth: 160, alignment: .trailing)
+                }
+            }
+
         }
 
         SettingsGroup {
@@ -739,15 +831,28 @@ struct SettingsView: View {
         return TranslationRule(source: source, target: target)
     }
 
-    private func speechVoiceRow(for language: AppLanguage) -> some View {
-        SettingsRow(title: "\(strings.speechVoice) · \(language.nativeName)") {
+    /// A row that ticks on and off with a click anywhere on it.
+    private func speechCheck(_ title: String, isOn: Binding<Bool>) -> some View {
+        Button { isOn.wrappedValue.toggle() } label: {
+            SettingsRow(title: title) {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.accent)
+                    .opacity(isOn.wrappedValue ? 1 : 0)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isOn.wrappedValue ? .isSelected : [])
+    }
+
+    private func voiceRow(title: String, language: String, selection: Binding<String?>, preview: @escaping () -> Void,
+                          remove: (() -> Void)? = nil) -> some View {
+        SettingsRow(title: title) {
             HStack(spacing: 8) {
-                Picker(strings.speechVoice, selection: Binding(
-                    get: { controller.speechVoiceID(for: language) },
-                    set: { controller.setSpeechVoiceID($0, for: language) }
-                )) {
+                Picker(strings.speechVoice, selection: selection) {
                     Text(strings.defaultVoice).tag(String?.none)
-                    ForEach(controller.speechVoices(for: language)) { voice in
+                    ForEach(TranslationSpeaker.voices(for: language)) { voice in
                         Text(voiceLabel(voice)).tag(Optional(voice.id))
                     }
                 }
@@ -755,12 +860,16 @@ struct SettingsView: View {
                 .frame(width: 180)
                 // Next to the hint the row runs short of width, and the button was the
                 // view squeezed down to an empty sliver.
-                Button(strings.previewVoice) {
-                    controller.previewSpeechVoice(for: language)
+                Button(strings.previewVoice, action: preview)
+                    .fixedSize()
+                if let remove {
+                    Button(action: remove) {
+                        Image(systemName: "minus.circle.fill").foregroundStyle(.red)
+                    }
+                    .buttonStyle(.plain)
+                    .help(strings.delete)
                 }
-                .fixedSize()
             }
-            .disabled(!controller.translationEnabled || !controller.speakTranslation)
         }
     }
 

@@ -41,14 +41,15 @@ public struct TranscriptHint: Identifiable, Equatable, Sendable {
 
 /// Finds what in newly recognized lines deserves a hint, and writes the hints.
 public protocol TranscriptHinting: Sendable {
-    /// Hints for `newLines`, in the given interface language. `context` holds the lines spoken
-    /// before them, for understanding only; `explained` lists the topics of earlier hints, which
-    /// are not given again. Empty when nothing in the new lines calls for a hint.
+    /// Hints for `newLines`, in `language`, or with none each in the language of the line it
+    /// belongs to. `context` holds the lines spoken before them, for understanding only;
+    /// `explained` lists the topics of earlier hints, which are not given again. Empty when
+    /// nothing in the new lines calls for a hint.
     func hints(
         for newLines: [TranscriptLine],
         context: [TranscriptLine],
         explained: [String],
-        in language: AppLanguage
+        in language: AppLanguage?
     ) async throws -> [TranscriptHint]
 }
 
@@ -78,7 +79,7 @@ public struct OpenAIHintProvider: TranscriptHinting {
         for newLines: [TranscriptLine],
         context: [TranscriptLine],
         explained: [String],
-        in language: AppLanguage
+        in language: AppLanguage? = nil
     ) async throws -> [TranscriptHint] {
         guard !newLines.isEmpty else { return [] }
         let instructions = Self.instructions(language: language, webSearch: webSearch)
@@ -95,7 +96,7 @@ public struct OpenAIHintProvider: TranscriptHinting {
         newLines: [TranscriptLine],
         context: [TranscriptLine],
         explained: [String],
-        language: AppLanguage,
+        language: AppLanguage? = nil,
         apiKey: String,
         model: String = OpenAIChatCompletion.defaultModel,
         webSearch: Bool = false
@@ -122,7 +123,8 @@ public struct OpenAIHintProvider: TranscriptHinting {
         return parts.joined(separator: "\n\n")
     }
 
-    public static func instructions(language: AppLanguage, webSearch: Bool = false) -> String {
+    /// With `language`, the hints are written in it; without, in the language each line is in.
+    public static func instructions(language: AppLanguage? = nil, webSearch: Bool = false) -> String {
         let search = webSearch ? """
          You may search the web to check a fact or to find out what a recent, local or unfamiliar \
         thing is; prefer that to guessing. Put nothing but the hint in "text": no links, URLs, \
@@ -143,12 +145,19 @@ public struct OpenAIHintProvider: TranscriptHinting {
         (asking for their opinion, plans, agreement or confirmation), nor for everyday content, \
         small talk, greetings or anything listed as already explained. Never guess what a garbled \
         or misheard sentence was meant to say, and never comment on the transcript or its errors: \
-        when the meaning is not clear, there is no hint. Write the hints in \(language.englishName). \
+        when the meaning is not clear, there is no hint. \(Self.languageRule(language)) \
         Answer with a JSON object only, of the form {"hints": [{"line": 1, "topic": "...", \
         "text": "..."}]}, where "line" is the number of the new line the hint belongs to, "topic" \
         names the thing or restates the question in a few words, and "text" is the hint. Most \
         lines need no hint; then answer {"hints": []}.\(search)
         """
+    }
+
+    static func languageRule(_ language: AppLanguage?) -> String {
+        guard let language else {
+            return "People may speak several languages: write each hint in the language its line is in, or for a line that mixes languages, the one most of it is in."
+        }
+        return "Write the hints in \(language.englishName)."
     }
 
     /// The hints in the service's JSON answer, each attached to the new line it names; a hint

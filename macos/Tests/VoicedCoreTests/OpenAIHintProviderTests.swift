@@ -10,8 +10,8 @@ final class OpenAIHintProviderTests: XCTestCase {
         TranscriptLine(id: "c", start: 2, end: 3, recordedAt: Date(timeIntervalSince1970: 62), text: "What is the capital of Mongolia?"),
     ]
 
-    func testRequestAsksForJSONInTheInterfaceLanguage() throws {
-        let request = try OpenAIHintProvider.request(newLines: newLines, context: context, explained: ["Kubernetes"], language: .chinese, apiKey: "sk-test")
+    func testRequestAsksForJSONInTheLinesOwnLanguage() throws {
+        let request = try OpenAIHintProvider.request(newLines: newLines, context: context, explained: ["Kubernetes"], apiKey: "sk-test")
 
         XCTAssertEqual(request.url, OpenAIChatCompletion.endpoint)
         XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer sk-test")
@@ -20,12 +20,12 @@ final class OpenAIHintProviderTests: XCTestCase {
         XCTAssertEqual((body["response_format"] as? [String: String])?["type"], "json_object")
         let messages = try XCTUnwrap(body["messages"] as? [[String: String]])
         XCTAssertEqual(messages.map { $0["role"] }, ["system", "user"])
-        XCTAssertTrue(messages[0]["content"]?.contains("in Chinese") == true, "hints are asked for in the interface language")
+        XCTAssertTrue(messages[0]["content"]?.contains("each hint in the language its line is in") == true, "the AI picks the language from what was said")
         XCTAssertEqual(messages[1]["content"], OpenAIHintProvider.input(newLines: newLines, context: context, explained: ["Kubernetes"]))
     }
 
     func testRequestCarriesTheChosenModel() throws {
-        let request = try OpenAIHintProvider.request(newLines: newLines, context: [], explained: [], language: .english, apiKey: "sk-test", model: "gpt-5.6-terra")
+        let request = try OpenAIHintProvider.request(newLines: newLines, context: [], explained: [], apiKey: "sk-test", model: "gpt-5.6-terra")
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
         XCTAssertEqual(body["model"] as? String, "gpt-5.6-terra")
 
@@ -35,7 +35,7 @@ final class OpenAIHintProviderTests: XCTestCase {
     }
 
     func testWebSearchGoesThroughTheResponsesAPIWithTheSearchTool() throws {
-        let request = try OpenAIHintProvider.request(newLines: newLines, context: context, explained: [], language: .french, apiKey: "sk-test", model: "gpt-5.5", webSearch: true)
+        let request = try OpenAIHintProvider.request(newLines: newLines, context: context, explained: [], apiKey: "sk-test", model: "gpt-5.5", webSearch: true)
 
         XCTAssertEqual(request.url, OpenAIResponses.endpoint)
         XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer sk-test")
@@ -44,10 +44,9 @@ final class OpenAIHintProviderTests: XCTestCase {
         XCTAssertEqual(body["tools"] as? [[String: String]], [["type": "web_search"]])
         XCTAssertEqual(body["input"] as? String, OpenAIHintProvider.input(newLines: newLines, context: context, explained: []))
         let instructions = try XCTUnwrap(body["instructions"] as? String)
-        XCTAssertTrue(instructions.contains("in French"))
         XCTAssertTrue(instructions.contains("search the web"), "the model is told it may search")
         XCTAssertNil(body["text"], "no structured output setting alongside the search tool")
-        XCTAssertFalse(OpenAIHintProvider.instructions(language: .french).contains("search the web"), "without search the model is not told to")
+        XCTAssertFalse(OpenAIHintProvider.instructions().contains("search the web"), "without search the model is not told to")
     }
 
     func testInputNumbersTheNewLinesAfterTheContextAndBeforeEarlierTopics() {
@@ -123,15 +122,22 @@ final class OpenAIHintProviderTests: XCTestCase {
 
     func testMissingKeyFailsBeforeAnyRequest() async {
         do {
-            _ = try await OpenAIHintProvider(apiKey: "").hints(for: newLines, context: [], explained: [], in: .english)
+            _ = try await OpenAIHintProvider(apiKey: "").hints(for: newLines, context: [], explained: [])
             XCTFail("expected a failure")
         } catch {
             XCTAssertEqual(error as? OpenAIHintProvider.Failure, .missingKey)
         }
     }
 
+    func testALockedLanguageIsWrittenInto() {
+        XCTAssertTrue(OpenAIHintProvider.instructions(language: .japanese).contains("Write the hints in Japanese."))
+        XCTAssertFalse(OpenAIHintProvider.instructions(language: .japanese).contains("language its line is in"))
+        XCTAssertTrue(OpenAIRunSummarizer.instructions(language: .german).contains("Write it in German"))
+        XCTAssertTrue(OpenAIRunSummarizer.instructions().contains("the language the request is in"))
+    }
+
     func testNoNewLinesMakesNoRequest() async throws {
-        let hints = try await OpenAIHintProvider(apiKey: "").hints(for: [], context: context, explained: [], in: .english)
+        let hints = try await OpenAIHintProvider(apiKey: "").hints(for: [], context: context, explained: [])
         XCTAssertEqual(hints, [])
     }
 }

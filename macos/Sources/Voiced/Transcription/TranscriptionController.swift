@@ -132,8 +132,12 @@ final class TranscriptionController: ObservableObject {
     @Published var aiHintsEnabled: Bool {
         didSet { settings.aiHints = aiHintsEnabled; configureAI() }
     }
-    /// The language hints are written in; nil follows the interface language.
-    @Published var aiHintLanguage: AppLanguage? {
+    /// Whether the AI writes hints and Claude summaries in `aiHintLanguage` rather than the language spoken.
+    @Published var aiHintLanguageLocked: Bool {
+        didSet { settings.aiHintLanguageLocked = aiHintLanguageLocked; configureAI() }
+    }
+    /// The language the AI writes in while locked.
+    @Published var aiHintLanguage: AppLanguage {
         didSet { settings.aiHintLanguage = aiHintLanguage; configureAI() }
     }
     /// The model hints are asked from, as typed; the default stands in for a blank name.
@@ -293,6 +297,53 @@ final class TranscriptionController: ObservableObject {
     @Published var sendToMacEnabled: Bool {
         didSet { settings.phoneInput = sendToMacEnabled; configureMacLink() }
     }
+    /// Whether the AI's summary of a finished Claude Code run is read aloud.
+    @Published var readRunSummary: Bool {
+        didSet { settings.readRunSummary = readRunSummary }
+    }
+    /// Whether new AI hints are read aloud.
+    @Published var speakHints: Bool {
+        didSet { settings.speakHints = speakHints }
+    }
+    /// Whether this kind of AI text is read aloud.
+    /// Whether this kind of text is read aloud and so has voices to pick. A row always is: its
+    /// menu reads it whatever a click does.
+    func speaks(_ speech: SpeechKind) -> Bool {
+        switch speech {
+        case .runSummary: readRunSummary
+        case .hint: speakHints
+        case .row: true
+        }
+    }
+    /// The language the AI is held to; nil while it answers in the language spoken.
+    var lockedAILanguage: AppLanguage? { aiHintLanguageLocked ? aiHintLanguage : nil }
+    /// The languages with a voice row for this kind of AI text, as codes: the interface language,
+    /// always first, then those the user added, by name.
+    func voiceLanguages(for speech: SpeechKind) -> [String] {
+        let added = settings.voiceLanguages(for: speech).filter { $0 != appLanguage.code }
+            .sorted { languageName($0) < languageName($1) }
+        return [appLanguage.code] + added
+    }
+
+    /// The languages a voice can still be added for: every one an installed voice speaks, by name.
+    func addableVoiceLanguages(for speech: SpeechKind) -> [String] {
+        let listed = Set(voiceLanguages(for: speech))
+        return TranslationSpeaker.languageCodes.filter { !listed.contains($0) }.sorted { languageName($0) < languageName($1) }
+    }
+
+    /// A language's name in the interface language.
+    func languageName(_ code: String) -> String { SpokenLanguage.name(of: code, in: appLanguage) }
+
+    /// Adds `language`, read in its default voice until one is picked.
+    func addVoiceLanguage(_ language: String, for speech: SpeechKind) {
+        objectWillChange.send()
+        settings.setVoice(nil, for: speech, language: language)
+    }
+
+    func removeVoiceLanguage(_ language: String, for speech: SpeechKind) {
+        objectWillChange.send()
+        settings.removeVoice(for: speech, language: language)
+    }
     @Published var sendToMacMode: PhoneInput.Mode {
         didSet { settings.phoneInputMode = sendToMacMode; rememberSending() }
     }
@@ -443,7 +494,8 @@ final class TranscriptionController: ObservableObject {
         appLanguage = settings.appLanguage
         openAIAPIKey = settings.openAIAPIKey ?? ""
         aiHintsEnabled = settings.aiHints
-        aiHintLanguage = settings.aiHintLanguage
+        aiHintLanguageLocked = settings.aiHintLanguageLocked
+        aiHintLanguage = settings.aiHintLanguage ?? settings.appLanguage
         aiHintModel = settings.aiHintModel
         aiHintWebSearchEnabled = settings.aiHintWebSearch
         aiSummaryEnabled = settings.aiSummary
@@ -465,6 +517,8 @@ final class TranscriptionController: ObservableObject {
         translationEmphasis = settings.translationEmphasis
         speakTranslation = settings.speakTranslation
         sendToMacEnabled = settings.phoneInput
+        readRunSummary = settings.readRunSummary
+        speakHints = settings.speakHints
         sendToMacMode = settings.phoneInputMode
         sendToMacTarget = settings.phoneInputMac
         claudeFolder = settings.claudeFolder
@@ -491,7 +545,15 @@ final class TranscriptionController: ObservableObject {
             guard let self, self.sendToMacTarget == nil, let name else { return }
             self.recallSending(for: name)
         }
-        macRunsKeeping = macLink.$runs.receive(on: RunLoop.main).sink { [weak self] runs in self?.keep(runs) }
+        macRunsKeeping = macLink.$runs.receive(on: RunLoop.main).sink { [weak self] runs in
+            self?.keep(runs)
+            self?.ai.watch(runs)
+        }
+        ai.onRunSummary = { [weak self] run, summary in self?.summarized(run, summary) }
+        ai.onNewHints = { [weak self] hints in
+            guard let self, self.speakHints else { return }
+            for hint in hints { self.speak("\(hint.topic). \(hint.text)", as: .hint) }
+        }
         configureMacLink()
         refreshAudioDevices()
     }
@@ -686,9 +748,12 @@ final class TranscriptionController: ObservableObject {
         translationRules = [TranslationRule(source: nil, target: settings.appLanguage)]
         translationEmphasis = settings.translationEmphasis
         speakTranslation = settings.speakTranslation
+        readRunSummary = settings.readRunSummary
+        speakHints = settings.speakHints
         openAIAPIKey = settings.openAIAPIKey ?? ""
         aiHintsEnabled = settings.aiHints
-        aiHintLanguage = settings.aiHintLanguage
+        aiHintLanguageLocked = settings.aiHintLanguageLocked
+        aiHintLanguage = settings.aiHintLanguage ?? settings.appLanguage
         aiHintModel = settings.aiHintModel
         aiHintWebSearchEnabled = settings.aiHintWebSearch
         aiSummaryEnabled = settings.aiSummary
@@ -1182,6 +1247,55 @@ final class TranscriptionController: ObservableObject {
         macLink.runs[id] ?? claudeRuns.values.first { $0.id == id }?.asStored
     }
 
+    /// The AI's summary of a finished run, shown in its bubble in place of what Claude wrote last.
+    func runSummary(_ run: ClaudeRun) -> String? {
+        if let summary = ai.runSummaries[run.id] { return summary }
+        guard let line = run.line, let kept = claudeRuns[line], kept.id == run.id else { return nil }
+        return kept.summary
+    }
+
+    /// Keeps a run's new summary with the record, and reads it aloud when asked to.
+    private func summarized(_ run: ClaudeRun, _ summary: String) {
+        if let line = run.line, claudeRuns[line]?.id == run.id {
+            claudeRuns[line]?.summary = summary
+            persistTranscript()
+        }
+        if readRunSummary { speak(summary, as: .runSummary) }
+    }
+
+    /// Reads what the AI wrote aloud in the language it is written in, by the voice picked for
+    /// that language and this kind of text.
+    private func speak(_ text: String, as speech: SpeechKind) {
+        let code = lockedAILanguage?.code ?? SpokenLanguage.code(of: text) ?? appLanguage.code
+        speaker.speak(text, language: code, voiceID: voiceID(for: speech, language: code))
+    }
+
+    /// Reads a row aloud: what it shows first, the translation when that leads, in the voice
+    /// picked for the text's language.
+    func speakLine(_ line: TranscriptLine) {
+        let text = displayTexts(for: line).primary
+        let code = SpokenLanguage.code(of: text) ?? appLanguage.code
+        if playingLineID != nil { stopPlayback() }
+        speaker.stop()
+        speaker.speak(text, language: code, voiceID: voiceID(for: .row, language: code))
+    }
+
+    /// The voice picked to read this kind of AI text in `language`; nil reads it in the default voice.
+    func voiceID(for speech: SpeechKind, language: String) -> String? {
+        settings.voice(for: speech, language: language)
+    }
+
+    func setVoiceID(_ voiceID: String?, for speech: SpeechKind, language: String) {
+        objectWillChange.send()
+        settings.setVoice(voiceID, for: speech, language: language)
+    }
+
+    /// Reads a sample sentence in `language` in the voice for this kind of AI text.
+    func previewVoice(for speech: SpeechKind, language: String) {
+        speaker.stop()
+        speaker.speak(SpokenLanguage.sample(in: language, for: speech), language: language, voiceID: voiceID(for: speech, language: language))
+    }
+
     /// Answers a run: stop it, or allow or deny the tool it waits on.
     func command(_ action: ClaudeRunCommand.Action, run: ClaudeRun) {
         _ = macLink.send(ClaudeRunCommand(command: action, run: run.id, pending: action == .stop ? nil : run.pending?.id))
@@ -1192,9 +1306,11 @@ final class TranscriptionController: ObservableObject {
         let latest = Dictionary(grouping: runs.values.filter { $0.line != nil }, by: { $0.line! })
             .compactMapValues { $0.max { ($0.startedAt ?? .infinity) < ($1.startedAt ?? .infinity) } }
         var changed = false
-        for (line, run) in latest where lines.contains(where: { $0.id == line }) {
+        for (line, reported) in latest where lines.contains(where: { $0.id == line }) {
+            var run = reported
             if let kept = claudeRuns[line] {
-                if kept.id == run.id { guard kept != run else { continue } }
+                // The machine never sends the summary written here.
+                if kept.id == run.id { run.summary = kept.summary; guard kept != run else { continue } }
                 else { guard (run.startedAt ?? .infinity) >= (kept.startedAt ?? .infinity) else { continue } }
             }
             claudeRuns[line] = run
@@ -1726,11 +1842,6 @@ final class TranscriptionController: ObservableObject {
         settings.speechVoices[language.code] = voiceID
     }
 
-    /// The installed voices that can read `language`.
-    func speechVoices(for language: AppLanguage) -> [SpeechVoice] {
-        TranslationSpeaker.voices(for: language.code)
-    }
-
     /// Reads a sample sentence in `language` in its chosen voice, in place of anything being read.
     func previewSpeechVoice(for language: AppLanguage) {
         speaker.stop()
@@ -1744,7 +1855,7 @@ final class TranscriptionController: ObservableObject {
 
     private func configureAI() {
         ai.configure(.init(apiKey: openAIAPIKey, hintsEnabled: aiHintsEnabled, hintModel: aiHintModel,
-                           webSearch: aiHintWebSearchEnabled, hintLanguage: aiHintLanguage ?? appLanguage), existingLines: lines)
+                           webSearch: aiHintWebSearchEnabled, language: lockedAILanguage), existingLines: lines)
     }
 
     private func clearHints() { ai.reset() }

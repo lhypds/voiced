@@ -105,6 +105,14 @@ public final class TranslationSpeaker: NSObject, AVSpeechSynthesizerDelegate {
         }
     }
 
+    /// The ISO 639-1 codes of every language an installed voice speaks, novelty voices aside.
+    public static var languageCodes: [String] {
+        Set(AVSpeechSynthesisVoice.speechVoices()
+            .filter { !$0.voiceTraits.contains(.isNoveltyVoice) }
+            .map { code(of: $0.language) })
+            .sorted()
+    }
+
     /// The language part of a BCP 47 tag such as `zh-CN`.
     private static func code(of tag: String) -> String {
         tag.split(separator: "-").first.map { $0.lowercased() } ?? tag

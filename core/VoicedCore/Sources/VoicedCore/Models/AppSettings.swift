@@ -23,9 +23,13 @@ public struct AppSettings {
         case translationEmphasis
         case speakTranslation
         case speechVoices
+        case runSummaryVoices
+        case hintVoices
+        case rowVoices
         case translationRules
         case openAIAPIKey
         case aiHints
+        case aiHintLanguageLocked
         case aiHintLanguage
         case aiHintModel
         case aiHintWebSearch
@@ -35,6 +39,8 @@ public struct AppSettings {
         case phoneInputMode
         case phoneInputMac
         case claudeFolder
+        case readRunSummary
+        case speakHints
         case phoneInputMachines
         case allowLandscape
         case compiledModels
@@ -160,6 +166,62 @@ public struct AppSettings {
         nonmutating set { set(newValue, for: .speechVoices) }
     }
 
+    /// Whether the AI writes hints and Claude summaries in `aiHintLanguage`. Off by default: the
+    /// AI answers in the language that was spoken, as people may speak several.
+    public var aiHintLanguageLocked: Bool {
+        get { file[Key.aiHintLanguageLocked.rawValue] as? Bool ?? false }
+        nonmutating set { set(newValue ? true : nil, for: .aiHintLanguageLocked) }
+    }
+
+    /// The language the AI writes in while it is locked; nil, the default, is the interface language.
+    /// Kept while unlocked, so locking again brings it back.
+    public var aiHintLanguage: AppLanguage? {
+        get { rawValue(.aiHintLanguage) }
+        nonmutating set { set(newValue?.rawValue, for: .aiHintLanguage) }
+    }
+
+    /// The voice that reads each kind of AI text aloud, apart from the translations' voices and
+    /// from each other, by `AppLanguage.code` for each language the user added a voice for. An
+    /// empty identifier is a language added with the default voice. Nil reads in the default voice.
+    public func voice(for speech: SpeechKind, language: String) -> String? {
+        voices(for: speech)[language].flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    /// Sets the voice for `language`, adding the language when it was not there; nil is its default voice.
+    public func setVoice(_ voiceID: String?, for speech: SpeechKind, language: String) {
+        var voices = voices(for: speech)
+        voices[language] = voiceID ?? ""
+        store(voices, for: speech)
+    }
+
+    /// The ISO 639-1 codes of the languages a voice was added for, sorted.
+    public func voiceLanguages(for speech: SpeechKind) -> [String] {
+        voices(for: speech).keys.sorted()
+    }
+
+    /// Takes `language` off the list: it is read in its default voice again.
+    public func removeVoice(for speech: SpeechKind, language: String) {
+        var voices = voices(for: speech)
+        voices[language] = nil
+        store(voices, for: speech)
+    }
+
+    private func store(_ voices: [String: String], for speech: SpeechKind) {
+        set(voices.isEmpty ? nil : voices, for: Self.voicesKey(speech))
+    }
+
+    private static func voicesKey(_ speech: SpeechKind) -> Key {
+        switch speech {
+        case .runSummary: .runSummaryVoices
+        case .hint: .hintVoices
+        case .row: .rowVoices
+        }
+    }
+
+    private func voices(for speech: SpeechKind) -> [String: String] {
+        file[Self.voicesKey(speech).rawValue] as? [String: String] ?? [:]
+    }
+
     /// The OpenAI API key the summaries in History are requested with; nil until one is entered.
     /// Surrounding whitespace, as from a copied key, is dropped, and an empty key is stored as none.
     public var openAIAPIKey: String? {
@@ -178,12 +240,6 @@ public struct AppSettings {
     public var aiHints: Bool {
         get { file[Key.aiHints.rawValue] as? Bool ?? false }
         nonmutating set { set(newValue, for: .aiHints) }
-    }
-
-    /// The language AI hints are written in; nil, the default, follows the interface language.
-    public var aiHintLanguage: AppLanguage? {
-        get { rawValue(.aiHintLanguage) }
-        nonmutating set { set(newValue?.rawValue, for: .aiHintLanguage) }
     }
 
     /// The OpenAI model hints are asked from; the default until a name is entered, and when
@@ -279,6 +335,19 @@ public struct AppSettings {
 
     /// Whether the iPhone app turns to landscape with the device. On by default; off, it stays in
     /// portrait.
+    /// Whether the AI's summary of a finished Claude Code run is read aloud. Off by default, as
+    /// the speech plays through the speakers.
+    public var readRunSummary: Bool {
+        get { file[Key.readRunSummary.rawValue] as? Bool ?? false }
+        nonmutating set { set(newValue, for: .readRunSummary) }
+    }
+
+    /// Whether new AI hints are read aloud. Off by default, as the speech plays through the speakers.
+    public var speakHints: Bool {
+        get { file[Key.speakHints.rawValue] as? Bool ?? false }
+        nonmutating set { set(newValue, for: .speakHints) }
+    }
+
     public var allowLandscape: Bool {
         get { file[Key.allowLandscape.rawValue] as? Bool ?? true }
         nonmutating set { set(newValue ? nil : false, for: .allowLandscape) }
@@ -415,4 +484,14 @@ private extension Comparable {
     func clamped(to range: ClosedRange<Self>) -> Self {
         min(max(self, range.lowerBound), range.upperBound)
     }
+}
+
+/// What may be read aloud in voices of its own, apart from translations, each with a voice per language.
+public enum SpeechKind: CaseIterable, Sendable {
+    /// The AI's summary of a finished Claude Code run.
+    case runSummary
+    /// An AI hint (suggestion) on the transcript.
+    case hint
+    /// A transcript row, read when clicked or from its menu.
+    case row
 }

@@ -25,9 +25,12 @@ public enum LineClickAction: String, CaseIterable, Identifiable, Sendable {
     case playFrom
     /// Copies the row's text to the clipboard.
     case copy
+    /// Reads the row's text aloud in a system voice: its main text, the translation when that is
+    /// what the row puts first.
+    case speak
 
-    /// Whether a click plays audio rather than copying.
-    public var plays: Bool { self != .copy }
+    /// Whether a click plays the recording's audio.
+    public var plays: Bool { self == .play || self == .playFrom }
 
     public var id: String { rawValue }
 }

@@ -347,6 +347,7 @@ struct ContentView: View {
             controller.copy(line)
             showToast(.copied(strings))
         }
+        Button(strings.readRowAloud, systemImage: "speaker.wave.2") { controller.speakLine(line) }
         Button(strings.playFromRow, systemImage: "play") {
             if controller.playingLineID != nil { controller.stopPlayback() }
             controller.togglePlayback(of: line, onlyLine: false)
@@ -384,7 +385,9 @@ struct ContentView: View {
             return
         }
         if let editEndedAt, Date().timeIntervalSince(editEndedAt) < 0.5 { return }
-        if controller.lineClickAction.plays, !controller.isRecording {
+        if controller.lineClickAction == .speak {
+            controller.speakLine(line)
+        } else if controller.lineClickAction.plays, !controller.isRecording {
             controller.togglePlayback(of: line, onlyLine: controller.lineClickAction == .play)
         } else {
             controller.copy(line)

@@ -190,6 +190,7 @@ struct ContentView: View {
                             if let run = model.claudeRun(forLine: line.id) {
                                 ClaudeRunCard(run: run, labelWidth: timestampColumnWidth, stacked: dynamicTypeSize.isAccessibilitySize,
                                               connected: model.macLink.connectedName != nil,
+                                              summary: model.runSummary(run),
                                               open: { openRun = RunSheetID(id: run.id) }) { action in
                                     model.macLink.send(ClaudeRunCommand(command: action, run: run.id, pending: run.pending?.id))
                                 }
@@ -417,6 +418,7 @@ struct ContentView: View {
                 Button("复制", systemImage: "doc.on.doc") { UIPasteboard.general.string = text; showCopiedToast() }
             }
             if let line, !editing {
+                Button(model.strings.readRowAloud, systemImage: "speaker.wave.2") { model.speakLine(line) }
                 Button("从此处播放", systemImage: "play") { model.play(model.current, from: line) }
                     .disabled(model.locked || model.current.audioPosition(of: line) == nil)
                 Button("编辑", systemImage: "pencil") { beginEditing(line) }

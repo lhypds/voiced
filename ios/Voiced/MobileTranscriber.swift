@@ -39,7 +39,10 @@ final class MobileTranscriber: ObservableObject {
     @Published var apiKey: String { didSet { settings.openAIAPIKey = apiKey; configureAI() } }
     @Published var aiHintsEnabled: Bool { didSet { settings.aiHints = aiHintsEnabled; configureAI() } }
     @Published var hintModel: String { didSet { settings.aiHintModel = hintModel; configureAI() } }
-    @Published var hintLanguage: AppLanguage? { didSet { settings.aiHintLanguage = hintLanguage; configureAI() } }
+    /// Whether the AI writes hints and Claude summaries in `hintLanguage` rather than the language spoken.
+    @Published var hintLanguageLocked: Bool { didSet { settings.aiHintLanguageLocked = hintLanguageLocked; configureAI() } }
+    /// The language the AI writes in while locked.
+    @Published var hintLanguage: AppLanguage { didSet { settings.aiHintLanguage = hintLanguage; configureAI() } }
     @Published var hintWebSearch: Bool { didSet { settings.aiHintWebSearch = hintWebSearch; configureAI() } }
     @Published var summaryEnabled: Bool { didSet { settings.aiSummary = summaryEnabled } }
     @Published var summaryModel: String { didSet { settings.summaryModel = summaryModel } }
@@ -47,6 +50,10 @@ final class MobileTranscriber: ObservableObject {
     /// service, and holding the microphone turns what is said meanwhile into a command for it,
     /// left blue in the transcript until sent from its card's menu.
     @Published var sendToMacEnabled: Bool { didSet { settings.phoneInput = sendToMacEnabled; configureMacLink() } }
+    /// Whether the AI's summary of a finished Claude Code run is read aloud.
+    @Published var readRunSummary: Bool { didSet { settings.readRunSummary = readRunSummary } }
+    /// Whether new AI hints are read aloud.
+    @Published var speakHints: Bool { didSet { settings.speakHints = speakHints } }
     /// What the Mac does with what is sent: type it at the cursor, type it and press Return, or
     /// have Claude Code carry it out. Sent with every sentence, so the Mac needs no setting.
     @Published var sendToMacMode: PhoneInput.Mode { didSet { settings.phoneInputMode = sendToMacMode; rememberSending() } }
@@ -201,6 +208,45 @@ final class MobileTranscriber: ObservableObject {
     var strings: AppStrings { AppStrings(language: appLanguage) }
     var currentText: String { export(current.lines) }
     var translationTargets: [AppLanguage] { Array(Set(translationRules.map(\.target))).sorted { $0.rawValue < $1.rawValue } }
+    /// Whether this kind of AI text is read aloud.
+    /// Whether this kind of text is read aloud and so has voices to pick. A row always is: its
+    /// menu reads it whatever a click does.
+    func speaks(_ speech: SpeechKind) -> Bool {
+        switch speech {
+        case .runSummary: readRunSummary
+        case .hint: speakHints
+        case .row: true
+        }
+    }
+    /// The language the AI is held to; nil while it answers in the language spoken.
+    var lockedAILanguage: AppLanguage? { hintLanguageLocked ? hintLanguage : nil }
+    /// The languages with a voice row for this kind of AI text, as codes: the interface language,
+    /// always first, then those the user added, by name.
+    func voiceLanguages(for speech: SpeechKind) -> [String] {
+        let added = settings.voiceLanguages(for: speech).filter { $0 != appLanguage.code }
+            .sorted { languageName($0) < languageName($1) }
+        return [appLanguage.code] + added
+    }
+
+    /// The languages a voice can still be added for: every one an installed voice speaks, by name.
+    func addableVoiceLanguages(for speech: SpeechKind) -> [String] {
+        let listed = Set(voiceLanguages(for: speech))
+        return TranslationSpeaker.languageCodes.filter { !listed.contains($0) }.sorted { languageName($0) < languageName($1) }
+    }
+
+    /// A language's name in the interface language.
+    func languageName(_ code: String) -> String { SpokenLanguage.name(of: code, in: appLanguage) }
+
+    /// Adds `language`, read in its default voice until one is picked.
+    func addVoiceLanguage(_ language: String, for speech: SpeechKind) {
+        objectWillChange.send()
+        settings.setVoice(nil, for: speech, language: language)
+    }
+
+    func removeVoiceLanguage(_ language: String, for speech: SpeechKind) {
+        objectWillChange.send()
+        settings.removeVoice(for: speech, language: language)
+    }
 
     private var assembler: SentenceAssembler { SentenceAssembler(language: sessionLanguage) }
 
@@ -229,11 +275,14 @@ final class MobileTranscriber: ObservableObject {
         apiKey = settings.openAIAPIKey ?? ""
         aiHintsEnabled = settings.aiHints
         hintModel = settings.aiHintModel
-        hintLanguage = settings.aiHintLanguage
+        hintLanguageLocked = settings.aiHintLanguageLocked
+        hintLanguage = settings.aiHintLanguage ?? settings.appLanguage
         hintWebSearch = settings.aiHintWebSearch
         summaryEnabled = settings.aiSummary
         summaryModel = settings.summaryModel
         sendToMacEnabled = settings.phoneInput
+        readRunSummary = settings.readRunSummary
+        speakHints = settings.speakHints
         sendToMacMode = settings.phoneInputMode
         sendToMacTarget = settings.phoneInputMac
         claudeFolder = settings.claudeFolder
@@ -258,7 +307,15 @@ final class MobileTranscriber: ObservableObject {
         aiForwarding = ai.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
         macLinkForwarding = macLink.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
         // After the change, not while `runs` is about to change.
-        macRunsKeeping = macLink.$runs.receive(on: RunLoop.main).sink { [weak self] runs in self?.keep(runs) }
+        macRunsKeeping = macLink.$runs.receive(on: RunLoop.main).sink { [weak self] runs in
+            self?.keep(runs)
+            self?.ai.watch(runs)
+        }
+        ai.onRunSummary = { [weak self] run, summary in self?.summarized(run, summary) }
+        ai.onNewHints = { [weak self] hints in
+            guard let self, self.speakHints else { return }
+            for hint in hints { self.speak("\(hint.topic). \(hint.text)", as: .hint) }
+        }
         machineSending = settings.phoneInputMachines
         // Automatic connected to a machine: the way it was last sent to.
         machineSendingRecalling = macLink.$connectedName.removeDuplicates().receive(on: RunLoop.main).sink { [weak self] name in
@@ -988,17 +1045,77 @@ final class MobileTranscriber: ObservableObject {
         }
     }
 
+    /// The AI's summary of a finished run, shown on its card in place of what Claude wrote last.
+    func runSummary(_ run: ClaudeRun) -> String? {
+        if let summary = ai.runSummaries[run.id] { return summary }
+        guard let line = run.line else { return nil }
+        let kept = current.claudeRuns?[line] ?? records.lazy.compactMap { $0.claudeRuns?[line] }.first
+        return kept?.id == run.id ? kept?.summary : nil
+    }
+
+    /// Keeps a run's new summary with its record, and reads it aloud when asked to.
+    private func summarized(_ run: ClaudeRun, _ summary: String) {
+        if let line = run.line {
+            if current.claudeRuns?[line]?.id == run.id {
+                current.claudeRuns?[line]?.summary = summary
+                recordsWithNewRuns.insert(current.id)
+            } else if let index = records.firstIndex(where: { $0.claudeRuns?[line]?.id == run.id }) {
+                records[index].claudeRuns?[line]?.summary = summary
+                recordsWithNewRuns.insert(records[index].id)
+            }
+            saveClaudeRuns()
+        }
+        if readRunSummary { speak(summary, as: .runSummary) }
+    }
+
+    /// Reads what the AI wrote aloud in the language it is written in, by the voice picked for
+    /// that language and this kind of text.
+    private func speak(_ text: String, as speech: SpeechKind) {
+        try? prepareOutput()
+        let code = lockedAILanguage?.code ?? SpokenLanguage.code(of: text) ?? appLanguage.code
+        speaker.speak(text, language: code, voiceID: voiceID(for: speech, language: code))
+    }
+
+    /// Reads a row aloud: what it shows first, the translation when that leads, in the voice
+    /// picked for the text's language.
+    func speakLine(_ line: TranscriptLine) {
+        let text = displayTexts(line).primary
+        let code = SpokenLanguage.code(of: text) ?? appLanguage.code
+        if playback.isPlaying { stopPlayback() }
+        speaker.stop()
+        try? prepareOutput()
+        speaker.speak(text, language: code, voiceID: voiceID(for: .row, language: code))
+    }
+
+    /// The voice picked to read this kind of AI text in `language`; nil reads it in the default voice.
+    func voiceID(for speech: SpeechKind, language: String) -> String? { settings.voice(for: speech, language: language) }
+
+    func setVoiceID(_ voiceID: String?, for speech: SpeechKind, language: String) {
+        objectWillChange.send()
+        settings.setVoice(voiceID, for: speech, language: language)
+    }
+
+    /// Reads a sample sentence in `language` in the voice for this kind of AI text.
+    func previewVoice(for speech: SpeechKind, language: String) {
+        stopPlayback()
+        speaker.stop()
+        try? prepareOutput()
+        speaker.speak(SpokenLanguage.sample(in: language, for: speech), language: language, voiceID: voiceID(for: speech, language: language))
+    }
+
     /// Keeps each line's latest run with the record the line is in, as the Mac reports it, so the
     /// runs are still there once the Mac's service or the app has restarted.
     private func keep(_ runs: [String: ClaudeRun]) {
         let latest = Dictionary(grouping: runs.values.filter { $0.line != nil }, by: { $0.line! })
             .compactMapValues { $0.max { ($0.startedAt ?? .infinity) < ($1.startedAt ?? .infinity) } }
-        for (line, run) in latest {
+        for (line, reported) in latest {
             if current.lines.contains(where: { $0.id == line }) {
+                let run = Self.withSummary(reported, of: current.claudeRuns?[line])
                 guard Self.replaces(run, current.claudeRuns?[line]) else { continue }
                 current.claudeRuns = (current.claudeRuns ?? [:]).merging([line: run]) { $1 }
                 recordsWithNewRuns.insert(current.id)
             } else if let index = records.firstIndex(where: { $0.lines.contains { $0.id == line } }) {
+                let run = Self.withSummary(reported, of: records[index].claudeRuns?[line])
                 guard Self.replaces(run, records[index].claudeRuns?[line]) else { continue }
                 records[index].claudeRuns = (records[index].claudeRuns ?? [:]).merging([line: run]) { $1 }
                 recordsWithNewRuns.insert(records[index].id)
@@ -1010,6 +1127,14 @@ final class MobileTranscriber: ObservableObject {
             try? await Task.sleep(for: .seconds(1))
             self?.saveClaudeRuns()
         }
+    }
+
+    /// The run as the Mac reports it, with the summary written here for it kept: the Mac never sends one.
+    private static func withSummary(_ run: ClaudeRun, of kept: ClaudeRun?) -> ClaudeRun {
+        guard let kept, kept.id == run.id else { return run }
+        var run = run
+        run.summary = kept.summary
+        return run
     }
 
     /// Whether `run` should take the place of the run kept for its line: a change to the same
@@ -1164,7 +1289,7 @@ extension MobileTranscriber {
 
     func configureAI() {
         ai.configure(.init(apiKey: apiKey, hintsEnabled: aiHintsEnabled, hintModel: hintModel,
-                           webSearch: hintWebSearch, hintLanguage: hintLanguage ?? appLanguage), existingLines: current.lines)
+                           webSearch: hintWebSearch, language: lockedAILanguage), existingLines: current.lines)
     }
 
     func summarize(_ record: TranscriptRecord) {
@@ -1231,6 +1356,7 @@ extension MobileTranscriber {
     @discardableResult
     func tap(_ line: TranscriptLine, in record: TranscriptRecord) -> Bool {
         if playback.isPlaying { stopPlayback(); return false }
+        if lineClickAction == .speak { speakLine(line); return false }
         // "Play row audio" plays just that line; "Play from row" plays on through the rest.
         if lineClickAction.plays && !recording && !previewActive { play(record, from: line, onlyLine: lineClickAction == .play); return false }
         let texts = displayTexts(line)
@@ -1452,11 +1578,14 @@ extension MobileTranscriber {
         apiKey = settings.openAIAPIKey ?? ""
         aiHintsEnabled = settings.aiHints
         hintModel = settings.aiHintModel
-        hintLanguage = settings.aiHintLanguage
+        hintLanguageLocked = settings.aiHintLanguageLocked
+        hintLanguage = settings.aiHintLanguage ?? settings.appLanguage
         hintWebSearch = settings.aiHintWebSearch
         summaryEnabled = settings.aiSummary
         summaryModel = settings.summaryModel
         sendToMacEnabled = settings.phoneInput
+        readRunSummary = settings.readRunSummary
+        speakHints = settings.speakHints
         sendToMacMode = settings.phoneInputMode
         sendToMacTarget = settings.phoneInputMac
         claudeFolder = settings.claudeFolder

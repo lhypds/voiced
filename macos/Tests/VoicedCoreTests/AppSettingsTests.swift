@@ -17,6 +17,60 @@ final class AppSettingsTests: XCTestCase {
         super.tearDown()
     }
 
+    func testAIHintLanguageLockIsOffByDefaultAndKeepsItsChoice() {
+        let settings = AppSettings(fileURL: fileURL)
+        XCTAssertFalse(settings.aiHintLanguageLocked)
+        XCTAssertNil(settings.aiHintLanguage)
+        settings.aiHintLanguage = .japanese
+        settings.aiHintLanguageLocked = true
+        settings.aiHintLanguageLocked = false
+        let reloaded = AppSettings(fileURL: fileURL)
+        XCTAssertFalse(reloaded.aiHintLanguageLocked)
+        XCTAssertEqual(reloaded.aiHintLanguage, .japanese, "unlocking keeps the language for next time")
+    }
+
+    func testAIVoiceLanguagesAreTheOnesAdded() {
+        let settings = AppSettings(fileURL: fileURL)
+        XCTAssertEqual(settings.voiceLanguages(for: .runSummary), [])
+        settings.setVoice(nil, for: .runSummary, language: "ja")
+        settings.setVoice("v-en", for: .runSummary, language: "en")
+        let reloaded = AppSettings(fileURL: fileURL)
+        XCTAssertEqual(reloaded.voiceLanguages(for: .runSummary), ["en", "ja"])
+        XCTAssertNil(reloaded.voice(for: .runSummary, language: "ja"), "added with the default voice")
+        XCTAssertEqual(reloaded.voiceLanguages(for: .hint), [])
+        reloaded.removeVoice(for: .runSummary, language: "ja")
+        XCTAssertEqual(AppSettings(fileURL: fileURL).voiceLanguages(for: .runSummary), ["en"])
+    }
+
+    func testAIVoicesTakeAnyLanguageCode() {
+        let settings = AppSettings(fileURL: fileURL)
+        settings.setVoice("v-ko", for: .hint, language: "ko")
+        XCTAssertEqual(AppSettings(fileURL: fileURL).voice(for: .hint, language: "ko"), "v-ko")
+        XCTAssertEqual(SpokenLanguage.name(of: "ko", in: .english), "Korean")
+        XCTAssertEqual(SpokenLanguage.name(of: "zh", in: .chinese), AppLanguage.chinese.nativeName)
+    }
+
+    func testSpokenLanguageIsDetectedFromText() {
+        XCTAssertEqual(SpokenLanguage.code(of: "これはテストの文章です。今日はいい天気ですね。"), "ja")
+        XCTAssertEqual(SpokenLanguage.code(of: "这是一个用来测试的中文句子，今天天气很好。"), "zh")
+        XCTAssertEqual(SpokenLanguage.code(of: "This is an English sentence used for testing."), "en")
+    }
+
+    func testAIVoicesAreKeptApartByKindAndLanguage() {
+        let settings = AppSettings(fileURL: fileURL)
+        settings.setVoice("summary-ja", for: .runSummary, language: "ja")
+        settings.setVoice("hint-ja", for: .hint, language: "ja")
+        settings.setVoice("hint-en", for: .hint, language: "en")
+        let reloaded = AppSettings(fileURL: fileURL)
+        XCTAssertEqual(reloaded.voice(for: .runSummary, language: "ja"), "summary-ja")
+        XCTAssertEqual(reloaded.voice(for: .hint, language: "ja"), "hint-ja")
+        XCTAssertEqual(reloaded.voice(for: .hint, language: "en"), "hint-en")
+        XCTAssertNil(reloaded.voice(for: .runSummary, language: "en"))
+        XCTAssertEqual(reloaded.speechVoices, [:])
+        reloaded.setVoice(nil, for: .hint, language: "ja")
+        XCTAssertNil(AppSettings(fileURL: fileURL).voice(for: .hint, language: "ja"))
+    }
+
     func testDefaultsWhenNothingIsStored() {
         let settings = AppSettings(fileURL: fileURL)
 
@@ -37,7 +91,6 @@ final class AppSettingsTests: XCTestCase {
         XCTAssertEqual(settings.speechEnergyFloor, LiveTranscriber.defaultSpeechEnergyFloor)
         XCTAssertNil(settings.openAIAPIKey)
         XCTAssertFalse(settings.aiHints)
-        XCTAssertNil(settings.aiHintLanguage, "the interface language stands in until one is picked")
         XCTAssertEqual(settings.aiHintModel, OpenAIChatCompletion.defaultModel)
         XCTAssertFalse(settings.aiHintWebSearch)
         XCTAssertTrue(settings.aiSummary)
@@ -115,9 +168,7 @@ final class AppSettingsTests: XCTestCase {
         settings.detectionLanguages = ["zh"]
         settings.aiHints = true
         settings.aiHintWebSearch = true
-        settings.aiHintLanguage = .japanese
         XCTAssertTrue(AppSettings(fileURL: fileURL).aiHints)
-        XCTAssertEqual(AppSettings(fileURL: fileURL).aiHintLanguage, .japanese)
 
         settings.reset()
 
@@ -126,7 +177,6 @@ final class AppSettingsTests: XCTestCase {
         XCTAssertEqual(reread.recognitionEngine, .platformDefault)
         XCTAssertFalse(reread.aiHints)
         XCTAssertFalse(reread.aiHintWebSearch)
-        XCTAssertNil(reread.aiHintLanguage)
         XCTAssertEqual(reread.detectionLanguages, [])
         let object = try JSONSerialization.jsonObject(with: Data(contentsOf: fileURL)) as? [String: Any]
         XCTAssertEqual(object?.isEmpty, true)

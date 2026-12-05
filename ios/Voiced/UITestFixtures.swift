@@ -125,7 +125,7 @@ enum UITestFixtures {
     }
 
     private struct HintStub: TranscriptHinting {
-        func hints(for newLines: [TranscriptLine], context: [TranscriptLine], explained: [String], in language: AppLanguage) async throws -> [TranscriptHint] {
+        func hints(for newLines: [TranscriptLine], context: [TranscriptLine], explained: [String], in language: AppLanguage?) async throws -> [TranscriptHint] {
             [TranscriptHint(lineID: newLines[0].id, topic: "SwiftUI", text: "这是测试 AI 提示。")]
         }
     }

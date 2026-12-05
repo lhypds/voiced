@@ -16,7 +16,7 @@ private func elapsed(_ run: ClaudeRun, now: Date) -> Double? {
 }
 
 /// The machine's Claude Code run of a line sent with Run, under the line: what it is doing now,
-/// or how it ended, with what Claude said last. A tool waiting for permission is allowed or
+/// or how it ended, with the AI's summary of the result or else what Claude said last. A tool waiting for permission is allowed or
 /// denied right here. A click unfolds the whole run below, in a box of limited height that
 /// scrolls; another click on the top of the bubble folds it again.
 struct ClaudeRunRow: View {
@@ -101,7 +101,8 @@ struct ClaudeRunRow: View {
                     .font(.system(.footnote, design: .monospaced))
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
-            } else if let text = lastText {
+            } else if let text = controller.runSummary(run) ?? lastText {
+                // Once the run has ended, the AI's summary of it, when there is one.
                 Text(text)
                     .font(.system(size: Theme.hintFontSize))
                     .foregroundStyle(Theme.accent)

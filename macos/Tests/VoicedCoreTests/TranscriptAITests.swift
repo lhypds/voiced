@@ -5,11 +5,11 @@ import XCTest
 private actor HintServiceStub: TranscriptHinting {
     var calls: [[TranscriptLine]] = []
     var contexts: [[TranscriptLine]] = []
-    var languages: [AppLanguage] = []
     var continuation: CheckedContinuation<[TranscriptHint], Error>?
     let delayed: Bool
     init(delayed: Bool = false) { self.delayed = delayed }
-    func hints(for newLines: [TranscriptLine], context: [TranscriptLine], explained: [String], in language: AppLanguage) async throws -> [TranscriptHint] {
+    var languages: [AppLanguage?] = []
+    func hints(for newLines: [TranscriptLine], context: [TranscriptLine], explained: [String], in language: AppLanguage?) async throws -> [TranscriptHint] {
         calls.append(newLines)
         contexts.append(context)
         languages.append(language)
@@ -37,6 +37,16 @@ private actor SummaryServiceStub: TranscriptSummarizing {
     func release() { continuation?.resume(returning: "Late summary"); continuation = nil }
 }
 
+private actor RunSummaryStub: ClaudeRunSummarizing {
+    var runs: [String] = []
+    var languages: [AppLanguage?] = []
+    func summary(of run: ClaudeRun, in language: AppLanguage?) async throws -> String? {
+        languages.append(language)
+        runs.append(run.id)
+        return "Done: \(run.text)"
+    }
+}
+
 @MainActor
 final class TranscriptAITests: XCTestCase {
     private func line(_ id: String, _ text: String = "什么是 SwiftUI？") -> TranscriptLine {
@@ -58,7 +68,7 @@ final class TranscriptAITests: XCTestCase {
         await settle()
         let firstCalls = await stub.calls.count
         XCTAssertEqual(firstCalls, 0)
-        service.configure(.init(apiKey: "test", hintsEnabled: true, hintLanguage: .japanese), existingLines: [old])
+        service.configure(.init(apiKey: "test", hintsEnabled: true), existingLines: [old])
         service.update([old])
         await settle()
         let secondCalls = await stub.calls.count
@@ -69,10 +79,8 @@ final class TranscriptAITests: XCTestCase {
         await settle()
         let calls = await stub.calls
         let context = await stub.contexts
-        let languages = await stub.languages
         XCTAssertEqual(calls.map { $0.map(\.id) }, [["new"]])
         XCTAssertEqual(context[0].map(\.id), ["old"])
-        XCTAssertEqual(languages, [.japanese])
         service.update([old, new])
         await settle()
         let finalCount = await stub.calls.count
@@ -146,12 +154,12 @@ final class TranscriptAITests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: store.recordDirectory(id: record.id).path))
         XCTAssertTrue(service.summarizingRecordIDs.isEmpty)
     }
-    func testHintConfigurationForwardsKeyModelSearchAndLanguage() async {
+    func testHintConfigurationForwardsKeyModelSearchAndLockedLanguage() async {
         let stub = HintServiceStub()
         var captured: (String, String, Bool)?
         let service = TranscriptAI(makeHintProvider: { key, model, web in captured = (key, model, web); return stub })
         service.configure(.init(apiKey: "  test-key  ", hintsEnabled: true, hintModel: "  custom-model  ",
-                                webSearch: true, hintLanguage: .french), existingLines: [])
+                                webSearch: true, language: .french), existingLines: [])
         service.update([line("question")])
         await waitForHint(stub)
         await settle()
@@ -162,4 +170,47 @@ final class TranscriptAITests: XCTestCase {
         XCTAssertEqual(languages, [.french])
     }
 
+
+    private func run(_ id: String, _ state: ClaudeRun.State) -> ClaudeRun {
+        ClaudeRun(id: id, line: "line-\(id)", text: "fix it", folder: "/tmp", state: state)
+    }
+
+    func testRunsSeenGoingAreSummarizedWhenTheyFinish() async {
+        let stub = RunSummaryStub()
+        let service = TranscriptAI(makeRunSummarizer: { _, _ in stub })
+        var spoken: [String] = []
+        service.onRunSummary = { _, text in spoken.append(text) }
+        service.configure(.init(apiKey: "test"), existingLines: [])
+        // Already over when first seen: not summarized.
+        service.watch(["old": run("old", .done), "a": run("a", .running), "b": run("b", .running), "c": run("c", .queued)])
+        service.watch(["old": run("old", .done), "a": run("a", .done), "b": run("b", .stopped), "c": run("c", .failed)])
+        for _ in 0..<200 where spoken.count < 2 { await Task.yield() }
+        let asked = await stub.runs
+        XCTAssertEqual(Set(asked), ["a", "c"])
+        XCTAssertEqual(service.runSummaries["a"], "Done: fix it")
+        XCTAssertEqual(spoken.count, 2)
+        let languages = await stub.languages
+        XCTAssertEqual(languages, [nil, nil], "unlocked, the AI picks the language")
+        // Seen ended again: not asked again.
+        service.watch(["a": run("a", .done)])
+        await settle()
+        let again = await stub.runs.count
+        XCTAssertEqual(again, 2)
+    }
+
+    func testRunsAreNotSummarizedWithoutKey() async {
+        let stub = RunSummaryStub()
+        let service = TranscriptAI(makeRunSummarizer: { _, _ in stub })
+        service.watch(["a": run("a", .running)])
+        service.watch(["a": run("a", .done)])
+        await settle()
+        let asked = await stub.runs
+        XCTAssertEqual(asked, [])
+    }
+
+    func testRunSummaryIsReadFromTheJSONAnswer() {
+        XCTAssertEqual(OpenAIRunSummarizer.summary(from: #"{"summary": " Fixed, tests pass. "}"#), "Fixed, tests pass.")
+        XCTAssertNil(OpenAIRunSummarizer.summary(from: #"{"summary": ""}"#))
+        XCTAssertNil(OpenAIRunSummarizer.summary(from: "nope"))
+    }
 }

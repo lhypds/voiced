@@ -107,15 +107,24 @@ public struct AppStrings: Sendable {
     public var keepWindowOnTop: String { value("窗口置顶", "ウインドウを最前面に固定", "Keep window on top", "Fenêtre toujours visible", "Ventana siempre visible", "Fenster im Vordergrund") }
     public var keepWindowOnTopHint: String { value("切换到其他应用时窗口仍保持在最前面。", "他のアプリに切り替えてもウインドウを前面に表示し続けます。", "The window stays in front when you switch to other apps.", "La fenêtre reste au premier plan quand vous passez à d'autres apps.", "La ventana se mantiene delante al cambiar a otras apps.", "Das Fenster bleibt vorne, wenn du zu anderen Apps wechselst.") }
     public var lineClick: String { value("点击条目", "項目をクリック", "Clicking a row", "Clic sur une ligne", "Clic en una fila", "Klick auf eine Zeile") }
-    public var lineClickHint: String { value("播放该条的录音，或从那一刻起一直播放下去，或复制该条内容。播放中点击任意条目停止。识别过程中始终复制。", "その行の録音を再生するか、その時点から続けて再生するか、内容をコピーします。再生中はどの行をクリックしても停止。認識中は常にコピーします。", "Plays the row's own audio, plays the recording on from that row, or copies the row's text. While audio plays, a click on any row stops it. While recognizing, it always copies.", "Lit l'audio de la ligne, lit l'enregistrement à partir de cette ligne, ou copie son texte. Pendant la lecture, un clic sur n'importe quelle ligne l'arrête. Pendant la reconnaissance, copie toujours.", "Reproduce el audio de la fila, reproduce la grabación desde esa fila o copia su texto. Mientras suena, un clic en cualquier fila la detiene. Durante el reconocimiento siempre copia.", "Spielt das Audio der Zeile ab, spielt die Aufnahme ab dieser Zeile weiter ab oder kopiert ihren Text. Während Audio läuft, stoppt ein Klick auf eine beliebige Zeile. Während der Erkennung wird immer kopiert.") }
+    public var lineClickHint: String {
+        value("播放该条的录音，或从那一刻起一直播放下去，或复制该条内容，或用系统语音朗读该条。播放中点击任意条目停止。识别过程中，播放类选项改为复制。",
+              "その行の録音を再生する、その時点から続けて再生する、内容をコピーする、またはシステムの音声で読み上げます。再生中はどの行をクリックしても停止。認識中は再生の代わりにコピーします。",
+              "Plays the row's own audio, plays the recording on from that row, copies the row's text, or reads it aloud in a system voice. While audio plays, a click on any row stops it. While recognizing, the playing choices copy instead.",
+              "Lit l'audio de la ligne, lit l'enregistrement à partir de cette ligne, copie son texte ou le lit à voix haute. Pendant la lecture, un clic sur n'importe quelle ligne l'arrête. Pendant la reconnaissance, les choix de lecture copient.",
+              "Reproduce el audio de la fila, reproduce la grabación desde esa fila, copia su texto o lo lee en voz alta. Mientras suena, un clic en cualquier fila la detiene. Durante el reconocimiento, las opciones de reproducción copian.",
+              "Spielt das Audio der Zeile ab, spielt die Aufnahme ab dieser Zeile weiter ab, kopiert ihren Text oder liest ihn vor. Während Audio läuft, stoppt ein Klick auf eine beliebige Zeile. Während der Erkennung kopieren die Abspieloptionen.")
+    }
     public var copyText: String { value("复制内容", "内容をコピー", "Copy text", "Copier le texte", "Copiar texto", "Text kopieren") }
     public var playRowAudio: String { value("播放本条音频", "この行の音声を再生", "Play row audio", "Lire l'audio de la ligne", "Reproducir audio de la fila", "Audio der Zeile abspielen") }
+    public var readRowAloud: String { value("朗读本条", "この行を読み上げ", "Read row aloud", "Lire la ligne à voix haute", "Leer la fila en voz alta", "Zeile vorlesen") }
     public var playFromRow: String { value("从此处播放", "ここから再生", "Play from row", "Lire à partir de la ligne", "Reproducir desde la fila", "Ab dieser Zeile abspielen") }
     public func lineClickActionName(_ action: LineClickAction) -> String {
         switch action {
         case .play: playRowAudio
         case .playFrom: playFromRow
         case .copy: copyText
+        case .speak: readRowAloud
         }
     }
     public var timestamp: String { value("时间戳", "タイムスタンプ", "Timestamp", "Horodatage", "Marca de tiempo", "Zeitstempel") }
@@ -141,13 +150,25 @@ public struct AppStrings: Sendable {
     public var addTranslationRule: String { value("添加规则", "ルールを追加", "Add rule", "Ajouter une règle", "Añadir regla", "Regel hinzufügen") }
     public var translationEmphasis: String { value("主要文字", "メインの文字", "Main text", "Texte principal", "Texto principal", "Haupttext") }
     public var translationEmphasisHint: String { value("主要文字用正常大小显示，另一种用灰色小字显示。", "メインの文字は通常の大きさ、もう一方は小さな灰色の文字で表示します。", "The main text is shown at full size, the other in small grey type.", "Le texte principal est affiché en taille normale, l'autre en petits caractères gris.", "El texto principal se muestra a tamaño normal; el otro en letra pequeña gris.", "Der Haupttext erscheint in voller Größe, der andere klein und grau.") }
-    public var speakTranslation: String { value("朗读译文", "訳文を読み上げ", "Read translation aloud", "Lire la traduction", "Leer la traducción en voz alta", "Übersetzung vorlesen") }
-    public var speakTranslationHint: String { value("用系统语音朗读新识别句子的译文。朗读时暂停识别，以免把朗读声当作输入。", "新しく認識した文の訳文をシステムの音声で読み上げます。読み上げ中は認識を止め、その声を入力として拾わないようにします。", "Reads the translation of each newly recognized sentence in the system voice. Recognition pauses while it speaks, so its voice is not taken as input.", "Lit la traduction de chaque nouvelle phrase avec la voix du système. La reconnaissance s'interrompt pendant la lecture, pour ne pas capter cette voix.", "Lee la traducción de cada frase nueva con la voz del sistema. El reconocimiento se pausa mientras habla, para no captar esa voz.", "Liest die Übersetzung jedes neu erkannten Satzes mit der Systemstimme vor. Während des Vorlesens pausiert die Erkennung, damit die Stimme nicht als Eingabe gilt.") }
     public var speechVoice: String { value("朗读声音", "読み上げの声", "Voice", "Voix", "Voz", "Stimme") }
     public var defaultVoice: String { value("默认", "デフォルト", "Default", "Par défaut", "Predeterminada", "Standard") }
     public var previewVoice: String { value("试听", "試聴", "Preview", "Écouter", "Probar", "Anhören") }
     /// Read in this language to try out a voice.
     public var speechSample: String { value("你好，这是朗读译文时使用的声音。", "こんにちは。訳文はこの声で読み上げます。", "Hello, this is the voice translations are read in.", "Bonjour, voici la voix qui lira les traductions.", "Hola, esta es la voz que leerá las traducciones.", "Hallo, mit dieser Stimme werden Übersetzungen vorgelesen.") }
+    /// What a voice reads when tried, saying what it is used for.
+    public func speechSample(_ speech: SpeechKind) -> String {
+        switch speech {
+        case .runSummary:
+            value("你好，这是朗读 Claude AI 摘要的声音。", "こんにちは。Claude の AI 要約はこの声で読み上げます。", "Hello, this is the voice Claude's AI summaries are read in.",
+                  "Bonjour, voici la voix qui lira les résumés IA de Claude.", "Hola, esta es la voz que leerá los resúmenes de IA de Claude.", "Hallo, mit dieser Stimme werden Claudes KI-Zusammenfassungen vorgelesen.")
+        case .hint:
+            value("你好，这是朗读 AI 提示的声音。", "こんにちは。AI ヒントはこの声で読み上げます。", "Hello, this is the voice AI suggestions are read in.",
+                  "Bonjour, voici la voix qui lira les suggestions de l’IA.", "Hola, esta es la voz que leerá las sugerencias de la IA.", "Hallo, mit dieser Stimme werden KI-Vorschläge vorgelesen.")
+        case .row:
+            value("你好，这是朗读条目的声音。", "こんにちは。行はこの声で読み上げます。", "Hello, this is the voice rows are read in.",
+                  "Bonjour, voici la voix qui lira les lignes.", "Hola, esta es la voz que leerá las filas.", "Hallo, mit dieser Stimme werden Zeilen vorgelesen.")
+        }
+    }
     public var originalText: String { value("原文", "原文", "Original", "Original", "Original", "Original") }
     public var translatedText: String { value("译文", "訳文", "Translation", "Traduction", "Traducción", "Übersetzung") }
     public func translationFailed(_ detail: String) -> String {
@@ -291,9 +312,6 @@ public struct AppStrings: Sendable {
     public var aiSummaryHint: String { value("在历史记录里提供“生成摘要”，整段转写会发送给 OpenAI", "履歴に「要約する」を表示します。文字起こし全体が OpenAI に送信されます", "Offers \"Summarize\" in History; the whole transcript is sent to OpenAI", "Propose « Résumer » dans l'historique ; toute la transcription est envoyée à OpenAI", "Ofrece \"Resumir\" en el historial; toda la transcripción se envía a OpenAI", "Bietet „Zusammenfassen“ im Verlauf an; das ganze Transkript wird an OpenAI gesendet") }
     public var aiHintWebSearch: String { value("联网搜索", "ウェブ検索", "Web search", "Recherche web", "Búsqueda web", "Websuche") }
     public var aiHintWebSearchHint: String { value("允许模型联网查证或查找最新信息。响应更慢、费用更高，且需要支持搜索的模型", "モデルがウェブで確認や最新情報の検索をできるようにします。応答が遅く、費用が高くなり、検索対応モデルが必要です", "Lets the model look things up on the web. Slower, costs more and needs a model with search", "Permet au modèle de chercher sur le web. Plus lent, plus coûteux et réservé aux modèles avec recherche", "Permite al modelo buscar en la web. Más lento, más caro y solo con modelos con búsqueda", "Lässt das Modell im Web nachschlagen. Langsamer, teurer und nur mit suchfähigen Modellen") }
-    public var aiHintLanguage: String { value("AI 提示语言", "AI ヒントの言語", "AI hint language", "Langue des indices IA", "Idioma de las pistas de IA", "Sprache der KI-Hinweise") }
-    public var aiHintLanguageHint: String { value("提示用哪种语言书写", "ヒントを書く言語", "The language the hints are written in", "Langue dans laquelle les indices sont rédigés", "Idioma en que se escriben las pistas", "Sprache, in der die Hinweise verfasst werden") }
-    public var sameAsInterfaceLanguage: String { value("跟随界面语言", "表示言語と同じ", "Same as interface", "Comme l'interface", "Como la interfaz", "Wie die Oberfläche") }
     public func aiHintFailed(_ detail: String) -> String {
         value("AI 提示失败：\(detail)", "AI ヒントに失敗：\(detail)", "AI hint failed: \(detail)", "Échec de l'indice IA : \(detail)", "Error en la pista de IA: \(detail)", "KI-Hinweis fehlgeschlagen: \(detail)")
     }
@@ -341,6 +359,67 @@ public struct AppStrings: Sendable {
               "Leertaste: Start oder Stopp. Gedrückt halten zum Sprechen, beim Loslassen als Ganzes erkannt")
     }
     public var sendToMachine: String { value("发送到电脑", "コンピュータに送信", "Send to Machine", "Envoyer à l’ordinateur", "Enviar al ordenador", "An Computer senden") }
+    public var speech: String { value("朗读", "読み上げ", "Speech", "Lecture à voix haute", "Lectura en voz alta", "Vorlesen") }
+    public var readAloud: String { value("朗读内容", "読み上げる内容", "Read aloud", "Lire à voix haute", "Leer en voz alta", "Vorlesen") }
+    public var readAloudHint: String {
+        value("用系统语音朗读勾选的内容：新句子的译文、Claude Code 执行结果的 AI 总结、AI 提示。朗读时暂停识别，以免把朗读声当作输入。总结和提示需要 OpenAI API 密钥。",
+              "チェックした内容をシステムの音声で読み上げます：新しい文の訳文、Claude Code の実行結果の AI 要約、AI ヒント。読み上げ中は認識を止め、その声を入力として拾わないようにします。要約とヒントには OpenAI API キーが必要です。",
+              "Read the checked items aloud in the system voice: translations of new lines, the AI's summary of a finished Claude Code run, and AI suggestions. Recognition pauses while speaking so the voice is not picked up as input. Summaries and suggestions need an OpenAI API key.",
+              "Lit à voix haute les éléments cochés : traductions des nouvelles phrases, résumé par l’IA d’une exécution de Claude Code terminée et suggestions de l’IA. La reconnaissance s’interrompt pendant la lecture. Résumés et suggestions nécessitent une clé d’API OpenAI.",
+              "Lee en voz alta lo marcado: traducciones de frases nuevas, el resumen de la IA de una ejecución de Claude Code terminada y las sugerencias de la IA. El reconocimiento se pausa mientras habla. Resúmenes y sugerencias necesitan una clave de API de OpenAI.",
+              "Liest das Angehakte mit der Systemstimme vor: Übersetzungen neuer Sätze, die KI-Zusammenfassung eines beendeten Claude-Code-Laufs und KI-Vorschläge. Die Erkennung pausiert beim Vorlesen. Zusammenfassungen und Vorschläge brauchen einen OpenAI-API-Schlüssel.")
+    }
+    public var translationVoices: String { value("翻译声音", "翻訳の声", "Translation voices", "Voix des traductions", "Voces de traducción", "Stimmen für Übersetzungen") }
+    /// The heading over the voice that reads `speech` aloud.
+    public func voiceHeading(_ speech: SpeechKind) -> String {
+        switch speech {
+        case .runSummary:
+            value("Claude 总结声音", "Claude の要約の声", "Claude summary voice", "Voix du résumé de Claude", "Voz del resumen de Claude", "Stimme für Claude-Zusammenfassung")
+        case .hint:
+            value("AI 提示声音", "AI ヒントの声", "AI suggestion voice", "Voix des suggestions de l’IA", "Voz de las sugerencias de la IA", "Stimme für KI-Vorschläge")
+        case .row:
+            value("朗读条目声音", "行の読み上げの声", "Row reading voice", "Voix de lecture des lignes", "Voz de lectura de filas", "Stimme zum Vorlesen von Zeilen")
+        }
+    }
+    /// Under the AI voices: how the language is chosen.
+    public var aiVoiceHint: String {
+        value("AI 会用你说话的语言回答。朗读时识别回答的语言，用你为该语言添加的声音；没有添加的语言用系统默认声音。",
+              "AI は話した言語で答えます。読み上げるときは答えの言語を判別し、その言語に追加した声を使います。追加していない言語はシステムの既定の声で読みます。",
+              "The AI answers in the language you speak. When reading aloud, the answer's language is detected and the voice you added for it is used; other languages use the system default voice.",
+              "L’IA répond dans la langue parlée. À la lecture, la langue de la réponse est détectée et la voix ajoutée pour elle est utilisée ; les autres langues utilisent la voix par défaut.",
+              "La IA responde en el idioma en que hablas. Al leer, se detecta el idioma de la respuesta y se usa la voz que añadiste para él; los demás idiomas usan la voz predeterminada.",
+              "Die KI antwortet in der gesprochenen Sprache. Beim Vorlesen wird die Sprache der Antwort erkannt und die dafür hinzugefügte Stimme verwendet; andere Sprachen nutzen die Standardstimme.")
+    }
+    public var rowVoiceHint: String {
+        value("用于长按菜单中的“朗读本条”，以及“点击条目”设为朗读时。按这一条显示的文字的语言选用声音；没有添加的语言用系统默认声音。",
+              "長押しメニューの「この行を読み上げ」と、「項目をクリック」を読み上げにしたときに使います。行に表示された文の言語で声を選び、追加していない言語はシステムの既定の声で読みます。",
+              "Used by Read row aloud in a row's menu, and when Clicking a row is set to read aloud. The voice is picked by the language of the row's text; languages not added use the system default voice.",
+              "Utilisée par « Lire la ligne à voix haute » dans le menu d’une ligne, et quand le clic sur une ligne lit à voix haute. La voix suit la langue du texte ; les langues non ajoutées utilisent la voix par défaut.",
+              "Se usa en «Leer la fila en voz alta» del menú de una fila y cuando el clic en una fila lee en voz alta. La voz sigue el idioma del texto; los idiomas no añadidos usan la voz predeterminada.",
+              "Für „Zeile vorlesen“ im Menü einer Zeile und wenn ein Klick auf eine Zeile vorliest. Die Stimme richtet sich nach der Sprache des Texts; nicht hinzugefügte Sprachen nutzen die Standardstimme.")
+    }
+    public var addVoiceLanguage: String { value("添加语言", "言語を追加", "Add language", "Ajouter une langue", "Añadir idioma", "Sprache hinzufügen") }
+    public var lockAIHintLanguage: String { value("锁定 AI 提示语言", "AI ヒントの言語を固定", "Lock AI hint language", "Verrouiller la langue des indices IA", "Fijar el idioma de las pistas de IA", "Sprache der KI-Hinweise festlegen") }
+    public var lockAIHintLanguageHint: String {
+        value("关闭时 AI 用你说话的语言回答。打开后 AI 提示和 Claude 总结都用所选语言。",
+              "オフのときは話した言語で答えます。オンにすると AI ヒントと Claude の要約を選んだ言語で書きます。",
+              "Off, the AI answers in the language you speak. On, AI hints and Claude summaries are written in the chosen language.",
+              "Désactivé, l’IA répond dans la langue parlée. Activé, indices IA et résumés de Claude sont rédigés dans la langue choisie.",
+              "Desactivado, la IA responde en el idioma en que hablas. Activado, las pistas de IA y los resúmenes de Claude se escriben en el idioma elegido.",
+              "Aus: Die KI antwortet in der gesprochenen Sprache. An: KI-Hinweise und Claude-Zusammenfassungen werden in der gewählten Sprache verfasst.")
+    }
+    public var aiHintLanguage: String { value("AI 提示语言", "AI ヒントの言語", "AI hint language", "Langue des indices IA", "Idioma de las pistas de IA", "Sprache der KI-Hinweise") }
+    /// Under the AI voices while the AI's language is locked to `language`.
+    public func aiVoiceLockedHint(_ language: String) -> String {
+        value("AI 提示语言已锁定为\(language)，可在 AI 设置中更改。",
+              "AI ヒントの言語は\(language)に固定されています。AI の設定で変更できます。",
+              "The AI hint language is locked to \(language); you can change it in AI settings.",
+              "La langue des indices IA est verrouillée sur \(language) ; modifiable dans les réglages IA.",
+              "El idioma de las pistas de IA está fijado en \(language); puedes cambiarlo en los ajustes de IA.",
+              "Die Sprache der KI-Hinweise ist auf \(language) festgelegt; änderbar in den KI-Einstellungen.")
+    }
+    public var claudeSummary: String { value("Claude 总结", "Claude の要約", "Claude summary", "Résumé de Claude", "Resumen de Claude", "Claude-Zusammenfassung") }
+    public var aiSuggestion: String { value("AI 提示", "AI ヒント", "AI suggestion", "Suggestion de l’IA", "Sugerencia de la IA", "KI-Vorschlag") }
     public var sendToMachineFooter: String {
         value("按住录音键或空格说话，松开后识别为发给电脑的命令，再点一下录音键发送。电脑上需要运行 voiced 服务。",
               "録音ボタンかスペースを押したまま話すと、離したあとコンピュータへのコマンドとして認識されます。もう一度録音ボタンを押すと送信します。コンピュータで voiced サービスが動いている必要があります。",

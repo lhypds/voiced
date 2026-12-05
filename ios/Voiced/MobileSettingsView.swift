@@ -113,6 +113,7 @@ struct MobileSettingsView: View {
                 Section {
                     NavigationLink { general } label: { settingsLabel("通用", symbol: "gearshape.fill", color: .gray) }
                     NavigationLink { audio } label: { settingsLabel("音频输入", symbol: "mic.fill", color: .red) }
+                    NavigationLink { speech } label: { settingsLabel("朗读", symbol: "speaker.wave.2.fill", color: .orange) }
                     NavigationLink { recognition } label: { settingsLabel("识别", symbol: "waveform", color: .blue) }
                     NavigationLink { translation } label: { settingsLabel("翻译", symbol: "character.bubble.fill", color: .green) }
                     NavigationLink { ai } label: { settingsLabel("AI", symbol: "sparkles", color: VoicedPalette.aiAccent) }
@@ -215,6 +216,7 @@ struct MobileSettingsView: View {
                 Toggle("发送到电脑", isOn: $model.sendToMacEnabled)
             } footer: { Text("打开后，按住麦克风说话，松开前说的话会发送到同一网络中运行 voiced 服务的电脑（Mac 或 Windows）；正在录音时也可以按住。发到哪台电脑、怎么处理（“输入”到电脑的光标处，或交给电脑上的 Claude Code “执行”），在主界面左下角的电脑按钮里设置。发送的话在记录中以蓝色显示。单击麦克风只开始或停止录音，不发送。需在电脑上运行 voiced service start 启动 voiced 服务。未连接时说的话不会补发。") }
                 .listRowBackground(Color.white)
+
             Section {
                 Button("重置所有设置", role: .destructive) { confirmReset = true }.disabled(model.locked)
             } footer: { Text("重置偏好和 API 密钥，不删除历史记录、录音或已下载模型。") }.listRowBackground(Color.white)
@@ -374,6 +376,90 @@ struct MobileSettingsView: View {
             .onChange(of: model.selectedInputID) { _, _ in model.startInputMeter() }
     }
 
+    /// What is read aloud, ticked one by one, and the voice for each language read in.
+    private var speech: some View {
+        Form {
+            Section {
+                speechCheck(model.strings.translation, isOn: $model.speakTranslation)
+                speechCheck(model.strings.claudeSummary, isOn: $model.readRunSummary)
+                speechCheck(model.strings.aiSuggestion, isOn: $model.speakHints)
+            } header: { Text(verbatim: model.strings.readAloud) } footer: { Text(verbatim: model.strings.readAloudHint) }.listRowBackground(Color.white)
+            // The translations' voices, one per language translated into.
+            if model.speakTranslation && !model.translationTargets.isEmpty {
+                Section {
+                    ForEach(model.translationTargets) { language in
+                        voicePicker(language.nativeName, language: language.code,
+                                    selection: Binding(get: { model.speechVoices[language.code] }, set: { model.speechVoices[language.code] = $0 }))
+                        Button { model.previewVoice(language) } label: {
+                            Label { Text(language.nativeName) } icon: { Image(systemName: "speaker.wave.2").imageScale(.small) }
+                        }
+                    }
+                } header: { Text(verbatim: model.strings.translationVoices) }
+                    .listRowBackground(Color.white)
+            }
+            // Claude summaries and AI hints each have voices of their own, apart from the
+            // translations'; the AI answers in the language spoken, so one per language the user
+            // adds, and a language not added is read in its default voice.
+            ForEach(SpeechKind.allCases.filter(model.speaks), id: \.self) { speech in
+                let languages = model.voiceLanguages(for: speech)
+                Section {
+                    ForEach(languages, id: \.self) { language in
+                        let name = model.languageName(language)
+                        voicePicker(name, language: language,
+                                    selection: Binding(get: { model.voiceID(for: speech, language: language) },
+                                                       set: { model.setVoiceID($0, for: speech, language: language) }))
+                        Button { model.previewVoice(for: speech, language: language) } label: {
+                            Label { Text(verbatim: name) } icon: { Image(systemName: "speaker.wave.2").imageScale(.small) }
+                        }
+                        // The interface language always keeps its row.
+                        if language != model.appLanguage.code {
+                            Button(role: .destructive) { model.removeVoiceLanguage(language, for: speech) } label: {
+                                Label { Text(model.strings.delete) } icon: { Image(systemName: "trash").imageScale(.small) }
+                            }
+                            // The settings' tint would otherwise win over the destructive role's red.
+                            .foregroundStyle(.red)
+                        }
+                    }
+                    let remaining = model.addableVoiceLanguages(for: speech)
+                    if !remaining.isEmpty {
+                        Menu {
+                            ForEach(remaining, id: \.self) { language in
+                                Button(model.languageName(language)) { model.addVoiceLanguage(language, for: speech) }
+                            }
+                        } label: {
+                            Label(model.strings.addVoiceLanguage, systemImage: "plus")
+                        }
+                    }
+                } header: { Text(verbatim: model.strings.voiceHeading(speech)) } footer: {
+                    Text(verbatim: speech == .row ? model.strings.rowVoiceHint
+                         : model.lockedAILanguage.map { model.strings.aiVoiceLockedHint($0.nativeName) } ?? model.strings.aiVoiceHint)
+                }
+                    .listRowBackground(Color.white)
+            }
+        }.settingsSurface(title: "朗读")
+    }
+
+    private func voicePicker(_ title: String, language: String, selection: Binding<String?>) -> some View {
+        let voices = TranslationSpeaker.voices(for: language)
+        return ChoicePicker(title, selection: selection, options: [nil] + voices.map { Optional($0.id) }) { id in
+            guard let voice = voices.first(where: { $0.id == id }) else { return Text("系统默认") }
+            return Text("\(voice.name) · \(voice.language)")
+        }
+    }
+
+    /// A row that ticks on and off, the way iOS lists a choice among several that may all be on.
+    private func speechCheck(_ title: String, isOn: Binding<Bool>) -> some View {
+        Button { isOn.wrappedValue.toggle() } label: {
+            HStack {
+                Text(verbatim: title).foregroundStyle(MobileTheme.ink)
+                Spacer()
+                if isOn.wrappedValue { Image(systemName: "checkmark").fontWeight(.semibold) }
+            }
+            .contentShape(Rectangle())
+        }
+        .accessibilityAddTraits(isOn.wrappedValue ? .isSelected : [])
+    }
+
     private var translation: some View {
         Form {
             Section {
@@ -409,23 +495,6 @@ struct MobileSettingsView: View {
                         }
                     }
                 } header: { Text("翻译规则") } footer: { Text("优先匹配指定语言，再匹配任意语言规则。相同来源的首条规则生效。") }
-                    .listRowBackground(Color.white)
-                Section {
-                    Toggle("朗读译文", isOn: $model.speakTranslation)
-                    ForEach(model.translationTargets) { language in
-                        let voices = TranslationSpeaker.voices(for: language.code)
-                        ChoicePicker(language.nativeName,
-                                     selection: Binding(get: { model.speechVoices[language.code] }, set: { model.speechVoices[language.code] = $0 }),
-                                     options: [nil] + voices.map { Optional($0.id) }) { id in
-                            guard let voice = voices.first(where: { $0.id == id }) else { return Text("系统默认") }
-                            return Text("\(voice.name) · \(voice.language)")
-                        }
-                        Button { model.previewVoice(language) } label: {
-                            // The same small scale as the delete icon above.
-                            Label { Text(language.nativeName) } icon: { Image(systemName: "speaker.wave.2").imageScale(.small) }
-                        }
-                    }
-                } header: { Text("语音") } footer: { Text("只朗读新识别句子的译文；朗读时暂时屏蔽麦克风输入，避免回声被重复识别。") }
                     .listRowBackground(Color.white)
                 if let error = model.translationError {
                     Section { Text(error).foregroundStyle(.red); Button("重试翻译") { model.configureTranslation() } }.listRowBackground(Color.white)
@@ -484,10 +553,16 @@ struct MobileSettingsView: View {
                 Toggle("AI 提示", isOn: $model.aiHintsEnabled)
                 modelPicker("提示模型", selection: $model.hintModel)
                 Toggle("联网搜索", isOn: $model.hintWebSearch)
-                ChoicePicker("AI 提示语言", selection: $model.hintLanguage, options: [nil] + AppLanguage.allCases.map(Optional.init)) { language in
-                    language.map { Text($0.nativeName) } ?? Text("跟随界面语言")
+                Toggle(model.strings.lockAIHintLanguage, isOn: $model.hintLanguageLocked)
+                if model.hintLanguageLocked {
+                    ChoicePicker(model.strings.aiHintLanguage, selection: $model.hintLanguage, options: AppLanguage.allCases) { Text($0.nativeName) }
                 }
-            } footer: { Text("联网搜索需要所选模型支持搜索工具，可能增加等待时间与费用。提示会自动消失，轻点可固定，再次轻点取消固定。") }
+            } footer: {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("联网搜索需要所选模型支持搜索工具，可能增加等待时间与费用。提示会自动消失，轻点可固定，再次轻点取消固定。")
+                    Text(verbatim: model.strings.lockAIHintLanguageHint)
+                }
+            }
                 .listRowBackground(Color.white)
             Section {
                 Toggle("AI 摘要", isOn: $model.summaryEnabled)
