@@ -423,12 +423,12 @@ pick_ios_target() {
 # first; with device, on the paired iPhone without asking.
 start_ios() {
     if [[ "${1:-}" == device ]]; then
-        "$ROOT/ios/deploy.sh"
+        "$ROOT/ios/restart.sh"
         return
     fi
     pick_ios_target "Run Voiced on:" || return 1
     if [[ "$target_kind" == device ]]; then
-        "$ROOT/ios/deploy.sh" "$target_id"
+        "$ROOT/ios/restart.sh" "$target_id"
     else
         "$ROOT/ios/emulate.sh" "$target_id"
     fi
@@ -516,7 +516,7 @@ start_all() {
     print "==> Mac app"
     start_ui
     print "==> iPhone"
-    "$ROOT/ios/deploy.sh" || print -u2 "Voiced was not started on the iPhone: connect and unlock it, then run voiced start ios device."
+    "$ROOT/ios/restart.sh" || print -u2 "Voiced was not started on the iPhone: connect and unlock it, then run voiced start ios device."
 }
 
 # The service, the Mac app, and the app on every connected iPhone and booted simulator.
@@ -542,7 +542,7 @@ restart_all() {
     stop_ui
     start_ui
     print "==> iPhone"
-    "$ROOT/ios/deploy.sh" || print -u2 "The iPhone was not updated: connect and unlock it, then run voiced restart ios device."
+    "$ROOT/ios/restart.sh" || print -u2 "The iPhone was not updated: connect and unlock it, then run voiced restart ios device."
 }
 
 # MARK: Pull
@@ -607,14 +607,14 @@ perform() {
                 *) usage ;;
             esac
             ;;
-        # emulate.sh and deploy.sh always build first, and end the running app.
+        # emulate.sh and restart.sh always build first, and end the running app.
         ios:start|ios:restart)
             [[ -z "${1:-}" || "$1" == device ]] || usage
             if [[ "$action" == restart ]]; then pull; fi
             start_ios "$@"
             ;;
         ios:stop) [[ -z "${1:-}" || "$1" == device ]] || usage; stop_ios "$@" ;;
-        ios:deploy) "$ROOT/ios/deploy.sh" "$@" ;;
+        ios:deploy) "$ROOT/ios/restart.sh" "$@" ;;
         all:build)
             case "${1:-simulator}" in
                 sim|simulator) build_all simulator ;;

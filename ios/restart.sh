@@ -2,8 +2,8 @@
 
 # Build, install and start the app on a real iPhone.
 #
-#   ./deploy.sh                     first connected/paired iPhone
-#   ./deploy.sh "Heyang's iPhone"   a specific device (name, identifier or UDID)
+#   ./restart.sh                     first connected/paired iPhone
+#   ./restart.sh "Heyang's iPhone"   a specific device (name, identifier or UDID)
 #
 # Environment:
 #   CONFIGURATION   Debug (default) or Release
