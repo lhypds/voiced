@@ -100,8 +100,40 @@ HELP
 
 # MARK: Menu
 
+# What was picked last in each menu, a line a menu: its title, then the options picked, separated
+# by tabs. The next time the menu opens with them picked already, so Return alone repeats them.
+MENU_MEMORY="$HOME/.voiced/menu-choices"
+
+# recall_choices <title>: sets recalled to what was picked last in the menu called <title>;
+# empty when nothing was, or the menu was never shown.
+recall_choices() {
+    local line
+    recalled=()
+    [[ -r "$MENU_MEMORY" ]] || return 0
+    while IFS= read -r line; do
+        [[ "$line" == "$1"$'\t'* ]] && recalled=("${(@ps:\t:)${line#*$'\t'}}")
+    done < "$MENU_MEMORY"
+    return 0
+}
+
+# remember_choices <title> <option>...: keeps what was picked in the menu called <title>. A
+# memory that cannot be written is only a menu that starts at the top again.
+remember_choices() {
+    local title="$1" line
+    shift
+    local -a kept
+    if [[ -r "$MENU_MEMORY" ]]; then
+        while IFS= read -r line; do
+            [[ "$line" == "$title"$'\t'* ]] || kept+=("$line")
+        done < "$MENU_MEMORY"
+    fi
+    kept+=("$title"$'\t'"${(pj:\t:)@}")
+    { mkdir -p "${MENU_MEMORY:h}" && print -rl -- "${kept[@]}" >| "$MENU_MEMORY" } 2>/dev/null || true
+}
+
 # choose <title> <option>...: lets the user pick an option with the arrow keys (or j and k, or
-# its number) and Return, and sets choice. q or Escape cancels, and choose fails.
+# its number) and Return, and sets choice. It starts on the option picked last time. q or Escape
+# cancels, and choose fails.
 choose() {
     local title="$1"
     shift
@@ -111,6 +143,9 @@ choose() {
         print -u2 "voiced: $title give one on the command line: ${(j:, :)options}"
         return 1
     fi
+    recall_choices "$title"
+    i="${options[(ie)${recalled[1]:-}]}"
+    (( i <= count )) && index=$i
     print -u2 -- $'\e[1m'"$title"$'\e[0m'
     while true; do
         (( drawn )) && print -nu2 -- $'\e['"${count}A"
@@ -142,12 +177,14 @@ choose() {
         esac
     done
     choice="${options[index]}"
+    remember_choices "$title" "$choice"
 }
 
 # choose_many <title> <option>...: like choose, but Space ticks options, so several can be
 # picked, and sets choices to them in menu order. The first option is "all": ticking it clears
 # the others, and ticking another clears it. Return with nothing ticked picks the highlighted
-# option, as choose does.
+# option, as choose does. It starts as it was left last time: on the one option picked then, or
+# with the several picked then ticked.
 choose_many() {
     local title="$1"
     shift
@@ -158,6 +195,17 @@ choose_many() {
         return 1
     fi
     for i in {1..$count}; do marked[i]=0; done
+    recall_choices "$title"
+    # Those picked last that are still offered, in menu order.
+    local -a again
+    for i in {1..$count}; do
+        (( ${recalled[(Ie)${options[i]}]} )) && again+=($i)
+    done
+    if (( ${#again} )); then
+        index=${again[1]}
+        # One alone is only highlighted: ticked, it would run even with another highlighted.
+        (( ${#again} > 1 )) && for i in $again; do marked[i]=1; done
+    fi
     print -u2 -- $'\e[1m'"$title"$'\e[0m'$'\e[2m  (Space to select several, Return to run)\e[0m'
     while true; do
         (( drawn )) && print -nu2 -- $'\e['"${count}A"
@@ -206,6 +254,7 @@ choose_many() {
         (( marked[i] )) && choices+=("${options[i]}")
     done
     (( ${#choices} )) || choices=("${options[index]}")
+    remember_choices "$title" "${choices[@]}"
 }
 
 # MARK: Service
@@ -648,7 +697,7 @@ parts_for() {
     esac
 }
 
-typeset -a reply choices
+typeset -a reply choices recalled
 choice=""
 PULLED=0
 

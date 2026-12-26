@@ -21,6 +21,8 @@ struct Items {
     since: MenuItem,
     typed: MenuItem,
     accessibility: MenuItem,
+    /// Opens the Configurations window (macOS, where there is something to set).
+    configurations: MenuItem,
     quit: MenuItem,
 }
 
@@ -61,6 +63,9 @@ pub fn run(status: Arc<Mutex<Status>>, quit: impl Fn() + 'static) -> ! {
                 quit();
             } else if event.id == items.accessibility.id() && !snapshot.accessibility_allowed {
                 crate::typer::open_accessibility_settings();
+            } else if event.id == items.configurations.id() {
+                #[cfg(target_os = "macos")]
+                configure();
             }
         }
     })
@@ -80,13 +85,15 @@ fn build() -> Result<(TrayIcon, Items), String> {
         since: row(""),
         typed: row(""),
         accessibility: row(""),
+        configurations: MenuItem::new("Configurations…", true, None),
         quit: MenuItem::new("Quit voiced", true, None),
     };
     let separator = PredefinedMenuItem::separator();
     menu.append_items(&[&items.state, &separator, &items.name, &items.connections, &items.since, &items.typed])
         .map_err(|e| e.to_string())?;
     if cfg!(target_os = "macos") {
-        menu.append(&items.accessibility).map_err(|e| e.to_string())?;
+        menu.append_items(&[&items.accessibility, &PredefinedMenuItem::separator(), &items.configurations])
+            .map_err(|e| e.to_string())?;
     }
     if cfg!(windows) {
         menu.append_items(&[&PredefinedMenuItem::separator(), &items.quit]).map_err(|e| e.to_string())?;
@@ -139,6 +146,126 @@ fn mac_status_item(tray: &TrayIcon) {
         let image = image.imageWithSymbolConfiguration(&configuration).unwrap_or(image);
         image.setTemplate(true);
         button.setImage(Some(&image));
+    }
+}
+
+/// The Configurations window: the service's settings, each a drop-down, with Save and Cancel:
+/// the terminal app a run's window opens in, and what Claude may do without asking. A plain
+/// window rather than an alert, which would show the app's icon, a folder's for a bare binary. It
+/// is modal, so the menu's rows stand still while it is open; the service itself, on its own
+/// threads, goes on.
+#[cfg(target_os = "macos")]
+fn configure() {
+    use objc2::rc::Retained;
+    use objc2::runtime::AnyObject;
+    use objc2::{sel, MainThreadOnly};
+    use objc2_app_kit::{
+        NSApplication, NSBackingStoreType, NSButton, NSModalResponseStop, NSPopUpButton, NSTextField, NSView, NSWindow,
+        NSWindowStyleMask,
+    };
+    use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize, NSString};
+
+    use crate::terminal::{permission_mode, set_permission_mode, set_terminal_app, terminal_choice, PERMISSION_MODES, TERMINAL_APPS};
+
+    const PADDING: f64 = 20.0;
+    const ROW: f64 = 26.0;
+    const ROW_GAP: f64 = 10.0;
+    const LABEL_GAP: f64 = 8.0;
+    const POPUP_WIDTH: f64 = 200.0;
+    const BUTTON_WIDTH: f64 = 84.0;
+    const BUTTON_HEIGHT: f64 = 32.0;
+    const BUTTON_GAP: f64 = 8.0;
+
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    let terminal = terminal_choice();
+    let mode = permission_mode();
+    let mode = PERMISSION_MODES.iter().position(|candidate| *candidate == mode).unwrap_or(0);
+    let rect = |x: f64, y: f64, width: f64, height: f64| NSRect::new(NSPoint::new(x, y), NSSize::new(width, height));
+
+    // Each setting: its label, its choices and the one chosen now, top to bottom.
+    let settings: [(&str, &[&str], usize); 2] =
+        [("Terminal:", &TERMINAL_APPS, terminal), ("Permission mode:", &PERMISSION_MODES, mode)];
+    let labels: Vec<Retained<NSTextField>> = settings
+        .iter()
+        .map(|(title, _, _)| {
+            let label = NSTextField::labelWithString(&NSString::from_str(title), mtm);
+            label.sizeToFit();
+            label
+        })
+        .collect();
+    let label_width = labels.iter().map(|label| label.frame().size.width).fold(0.0, f64::max).ceil();
+    let width = PADDING + label_width + LABEL_GAP + POPUP_WIDTH + PADDING;
+    let rows = settings.len() as f64;
+    let buttons_top = PADDING + BUTTON_HEIGHT;
+    let height = buttons_top + PADDING + rows * ROW + (rows - 1.0) * ROW_GAP + PADDING;
+
+    let content = NSView::initWithFrame(NSView::alloc(mtm), rect(0.0, 0.0, width, height));
+    let mut popups: Vec<Retained<NSPopUpButton>> = Vec::new();
+    for (index, ((_, choices, chosen), label)) in settings.iter().zip(&labels).enumerate() {
+        let y = height - PADDING - ROW - index as f64 * (ROW + ROW_GAP);
+        // Labels end where the drop-downs begin, each centred on its row.
+        let size = label.frame().size;
+        label.setFrameOrigin(NSPoint::new(PADDING + label_width - size.width, y + ((ROW - size.height) / 2.0).round()));
+        let popup = NSPopUpButton::initWithFrame_pullsDown(
+            NSPopUpButton::alloc(mtm),
+            rect(PADDING + label_width + LABEL_GAP, y, POPUP_WIDTH, ROW),
+            false,
+        );
+        for choice in choices.iter() {
+            popup.addItemWithTitle(&NSString::from_str(choice));
+        }
+        popup.selectItemAtIndex(*chosen as isize);
+        content.addSubview(label);
+        content.addSubview(&popup);
+        popups.push(popup);
+    }
+
+    // The buttons end the modal session themselves: Save stops it, Cancel aborts it, Return and
+    // Escape doing the same.
+    let app = NSApplication::sharedApplication(mtm);
+    let target: &AnyObject = &app;
+    let (save, cancel) = unsafe {
+        (
+            NSButton::buttonWithTitle_target_action(&NSString::from_str("Save"), Some(target), Some(sel!(stopModal)), mtm),
+            NSButton::buttonWithTitle_target_action(&NSString::from_str("Cancel"), Some(target), Some(sel!(abortModal)), mtm),
+        )
+    };
+    save.setKeyEquivalent(&NSString::from_str("\r"));
+    cancel.setKeyEquivalent(&NSString::from_str("\u{1b}"));
+    save.setFrame(rect(width - PADDING - BUTTON_WIDTH, PADDING - 4.0, BUTTON_WIDTH, BUTTON_HEIGHT));
+    cancel.setFrame(rect(width - PADDING - 2.0 * BUTTON_WIDTH - BUTTON_GAP, PADDING - 4.0, BUTTON_WIDTH, BUTTON_HEIGHT));
+    content.addSubview(&cancel);
+    content.addSubview(&save);
+
+    let window = unsafe {
+        NSWindow::initWithContentRect_styleMask_backing_defer(
+            NSWindow::alloc(mtm),
+            rect(0.0, 0.0, width, height),
+            NSWindowStyleMask::Titled,
+            NSBackingStoreType::Buffered,
+            false,
+        )
+    };
+    // Kept alive by this function, not by AppKit: it must not be released again on closing.
+    unsafe { window.setReleasedWhenClosed(false) };
+    window.setTitle(&NSString::from_str("Configurations"));
+    window.setContentView(Some(&content));
+    window.center();
+    // The service has no window of its own and is never the active app: it comes forward for
+    // this one.
+    #[allow(deprecated)]
+    app.activateIgnoringOtherApps(true);
+    let response = app.runModalForWindow(&window);
+    window.orderOut(None);
+    if response != NSModalResponseStop {
+        return;
+    }
+    let chosen = |popup: &NSPopUpButton| usize::try_from(popup.indexOfSelectedItem()).ok();
+    if let Some(app) = chosen(&popups[0]).filter(|&index| index != terminal).and_then(|index| TERMINAL_APPS.get(index)) {
+        set_terminal_app(app);
+    }
+    if let Some(mode) = chosen(&popups[1]).filter(|&index| index != mode).and_then(|index| PERMISSION_MODES.get(index)) {
+        set_permission_mode(mode);
     }
 }
 

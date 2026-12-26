@@ -1,4 +1,5 @@
-//! Terminal.app, driven through AppleScript, so Run mode needs no Accessibility permission.
+//! Terminal.app, or iTerm2 when the `terminal` setting names it, driven through AppleScript, so
+//! Run mode needs no Accessibility permission.
 
 use std::collections::VecDeque;
 use std::fs;
@@ -10,8 +11,42 @@ use std::time::{Duration, Instant};
 use crate::log;
 use crate::transcript::next_run_marker;
 
+/// The terminal apps a run's window can open in.
+#[derive(Clone, Copy, PartialEq)]
+enum App {
+    Terminal,
+    ITerm,
+}
+
+impl App {
+    /// The app the `terminal` setting names, read for every new window: Terminal unless it says
+    /// iTerm2 (`iTerm2` or `iTerm`, in any case).
+    fn chosen() -> App {
+        let name = super::terminal_app();
+        match name.to_lowercase().as_str() {
+            "iterm2" | "iterm" | "iterm.app" => App::ITerm,
+            "" | "terminal" | "terminal.app" => App::Terminal,
+            _ => {
+                log!("Unknown terminal \"{name}\": using Terminal (Terminal and iTerm2 are supported)");
+                App::Terminal
+            }
+        }
+    }
+
+    /// The name the app is told things under in AppleScript, and in the log.
+    fn name(self) -> &'static str {
+        match self {
+            App::Terminal => "Terminal",
+            App::ITerm => "iTerm",
+        }
+    }
+}
+
 struct Session {
+    app: App,
     window: i64,
+    /// iTerm2: the terminal device of the window's session, such as `/dev/ttys003`.
+    tty: String,
     folder: String,
 }
 
@@ -32,7 +67,7 @@ impl Terminal {
     pub fn follow(&mut self, log_path: &Path, sentence: &str, folder: &str) {
         let command = follow_command(log_path, sentence);
         if let Some(session) = &self.session {
-            if session.folder == folder && window_exists(session.window) {
+            if session.folder == folder && session.app == App::chosen() && window_exists(session) {
                 self.queue.push_back((command, log_path.to_path_buf()));
                 // The run before may be counting down to closing the window: it stops.
                 if let Some(current) = &self.current_log {
@@ -43,23 +78,33 @@ impl Terminal {
             }
         }
 
-        // A new window; anything queued for an old one in another folder is dropped.
+        // A new window; anything queued for an old one, in another folder or app, is dropped.
         self.queue.clear();
         self.watching = None;
         let shell_command = format!("cd {} && {command}", shell_quoted(folder));
-        let Ok(value) = run(&format!(
-            "tell application \"Terminal\"\n    activate\n    do script {}\n    return id of front window\nend tell",
-            apple_script_quoted(&shell_command)
-        )) else {
+        let app = App::chosen();
+        let script = apple_script_quoted(&shell_command);
+        let source = match app {
+            App::Terminal => format!(
+                "tell application \"Terminal\"\n    activate\n    do script {script}\n    return id of front window\nend tell"
+            ),
+            // The window's id, then its session's terminal device.
+            App::ITerm => format!(
+                "tell application \"iTerm\"\n    activate\n    set w to (create window with default profile)\n    tell current session of w to write text {script}\n    return (id of w as text) & \" \" & (tty of current session of w)\nend tell"
+            ),
+        };
+        let Ok(value) = run(&source) else {
             return;
         };
-        let Some(window) = value.parse::<i64>().ok().filter(|&id| id != 0) else {
-            log!("Terminal did not open a window");
+        let mut parts = value.splitn(2, ' ');
+        let Some(window) = parts.next().and_then(|id| id.parse::<i64>().ok()).filter(|&id| id != 0) else {
+            log!("{} did not open a window", app.name());
             return;
         };
-        self.session = Some(Session { window, folder: folder.to_string() });
+        let tty = parts.next().unwrap_or_default().to_string();
+        self.session = Some(Session { app, window, tty, folder: folder.to_string() });
         self.current_log = Some(log_path.to_path_buf());
-        log!("Following the run in Terminal window {window}");
+        log!("Following the run in {} window {window}", app.name());
         self.watch();
     }
 
@@ -79,25 +124,32 @@ impl Terminal {
             return;
         }
         self.watching = Some(Instant::now());
-        let Some(window) = self.session.as_ref().map(|s| s.window).filter(|&w| window_exists(w)) else {
+        let Some(session) = self.session.as_ref().filter(|session| window_exists(session)) else {
             self.session = None;
             self.queue.clear();
             self.watching = None;
             return;
         };
-        if is_busy(window) {
+        if is_busy(session) {
             return;
         }
+        let (app, window) = (session.app, session.window);
         if let Some((command, log_path)) = self.queue.pop_front() {
             if let Some(current) = &self.current_log {
                 let _ = fs::remove_file(next_run_marker(current));
             }
             self.current_log = Some(log_path);
-            if let Err(error) = run(&format!(
-                "tell application \"Terminal\"\n    do script {} in selected tab of window id {window}\n    set index of window id {window} to 1\n    activate\nend tell",
-                apple_script_quoted(&command)
-            )) {
-                log!("Could not follow the run in Terminal: {error}");
+            let script = apple_script_quoted(&command);
+            let source = match app {
+                App::Terminal => format!(
+                    "tell application \"Terminal\"\n    do script {script} in selected tab of window id {window}\n    set index of window id {window} to 1\n    activate\nend tell"
+                ),
+                App::ITerm => format!(
+                    "tell application \"iTerm\"\n    tell current session of window id {window} to write text {script}\n    select window id {window}\n    activate\nend tell"
+                ),
+            };
+            if let Err(error) = run(&source) {
+                log!("Could not follow the run in {}: {error}", app.name());
                 self.queue.clear();
             }
             return;
@@ -108,8 +160,8 @@ impl Terminal {
             return;
         }
         // Everything is over and the follow command has counted down: close the window.
-        let _ = run(&format!("tell application \"Terminal\" to if exists window id {window} then close window id {window}"));
-        log!("Closed Terminal window {window}");
+        let _ = run(&format!("tell application \"{}\" to if exists window id {window} then close window id {window}", app.name()));
+        log!("Closed {} window {window}", app.name());
         self.session = None;
         self.watching = None;
     }
@@ -132,11 +184,11 @@ impl Terminal {
             let _ = fs::remove_file(marker);
         }
         // A window still running something would ask before closing; it is left open then.
-        if !window_exists(session.window) || is_busy(session.window) {
+        if !window_exists(&session) || is_busy(&session) {
             return;
         }
-        let _ = run(&format!("tell application \"Terminal\" to close window id {}", session.window));
-        log!("Closed Terminal window {}: the service is stopping", session.window);
+        let _ = run(&format!("tell application \"{}\" to close window id {}", session.app.name(), session.window));
+        log!("Closed {} window {}: the service is stopping", session.app.name(), session.window);
     }
 }
 
@@ -150,21 +202,33 @@ fn follow_command(log_path: &Path, sentence: &str) -> String {
     )
 }
 
-/// Whether the window is still open. A closed window can linger in Terminal's scripting for a
-/// while, invisible and without tabs: that counts as closed.
-fn window_exists(window: i64) -> bool {
+/// Whether the window is still open. A closed window can linger in the app's scripting for a
+/// while, in Terminal and in iTerm2 alike, invisible and without tabs: that counts as closed.
+fn window_exists(session: &Session) -> bool {
+    let window = session.window;
     run(&format!(
-        "tell application \"Terminal\"\n    if not (exists window id {window}) then return false\n    return (visible of window id {window}) and ((count of tabs of window id {window}) > 0)\nend tell"
+        "tell application \"{}\"\n    if not (exists window id {window}) then return false\n    return (visible of window id {window}) and ((count of tabs of window id {window}) > 0)\nend tell",
+        session.app.name()
     ))
     .is_ok_and(|value| value == "true")
 }
 
-/// Whether the window's tab runs something besides its shell: a run of Claude Code.
-fn is_busy(window: i64) -> bool {
-    run(&format!(
-        "tell application \"Terminal\"\n    if not (exists window id {window}) then return false\n    return busy of selected tab of window id {window}\nend tell"
-    ))
-    .is_ok_and(|value| value == "true")
+/// Whether the window runs something besides its shell: a run's follow command.
+fn is_busy(session: &Session) -> bool {
+    let window = session.window;
+    match session.app {
+        App::Terminal => run(&format!(
+            "tell application \"Terminal\"\n    if not (exists window id {window}) then return false\n    return busy of selected tab of window id {window}\nend tell"
+        ))
+        .is_ok_and(|value| value == "true"),
+        // iTerm2 knows whether a session is at its prompt only with its shell integration
+        // installed, so the follow command is looked for among the processes on the session's
+        // terminal instead.
+        App::ITerm => Command::new("/bin/ps")
+            .args(["-t", session.tty.trim_start_matches("/dev/"), "-o", "args="])
+            .output()
+            .is_ok_and(|output| String::from_utf8_lossy(&output.stdout).contains("--claude-follow")),
+    }
 }
 
 fn run(source: &str) -> Result<String, String> {
