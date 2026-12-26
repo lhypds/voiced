@@ -4,7 +4,8 @@ import SwiftUI
 
 /// "Send to Machine" at hand, opened from the button left of the record button, as the
 /// iPhone's sheet is: what the machine does with what is sent (Type or Run and their setting),
-/// which machine, and a refresh of the list under it.
+/// which machines (one, or several for the same command to go to each), and a refresh of the list
+/// under it.
 struct SendToMachinePanel: View {
     @ObservedObject var controller: TranscriptionController
 
@@ -54,6 +55,13 @@ struct SendToMachinePanel: View {
                     ForEach(Array(controller.machineChoices.enumerated()), id: \.offset) { index, name in
                         if index > 0 { Divider() }
                         machineRow(name)
+                    }
+                    // None found yet, and none chosen that is away.
+                    if controller.machineChoices.isEmpty {
+                        Text(strings.searchingMachines)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+                            .padding(.vertical, 3)
                     }
                 }
             }
@@ -108,11 +116,12 @@ struct SendToMachinePanel: View {
         RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white)
     }
 
-    /// A machine, or Automatic, with its system and address in grey under it; a checkmark on the
-    /// one chosen. Choosing one leaves the panel open, for the settings above.
-    private func machineRow(_ name: String?) -> some View {
+    /// A machine, with its system and address in grey under it; a checkmark on each one chosen.
+    /// A click on a machine chooses it as well, or takes it out again. Choosing leaves the panel
+    /// open, for the settings above.
+    private func machineRow(_ name: String) -> some View {
         Button {
-            controller.sendToMacTarget = name
+            controller.toggleMachine(name)
         } label: {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
@@ -125,7 +134,7 @@ struct SendToMachinePanel: View {
                     }
                 }
                 Spacer()
-                if controller.sendToMacTarget == name {
+                if controller.isMachineChosen(name) {
                     Image(systemName: "checkmark")
                         .fontWeight(.semibold)
                         .foregroundStyle(Theme.accent)

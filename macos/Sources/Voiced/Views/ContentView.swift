@@ -279,9 +279,11 @@ struct ContentView: View {
                             // keeps its body when the list is rebuilt for a new LIVE text or line.
                             .equatable()
                             .contextMenu { lineMenu(row.line) }
-                            // The machine's Claude Code run of a line sent with Run, under it.
-                            if let run = controller.claudeRun(forLine: row.id) {
-                                ClaudeRunRow(controller: controller, run: run, timestampWidth: timestampWidth)
+                            // The machines' Claude Code runs of a line sent with Run, under it
+                            // in one bubble.
+                            let runs = controller.claudeRuns(forLine: row.id)
+                            if !runs.isEmpty {
+                                ClaudeRunRow(controller: controller, runs: runs, timestampWidth: timestampWidth)
                             }
                         }
                     }
@@ -595,7 +597,7 @@ struct ContentView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(controller.machineChoiceLabel(controller.sendToMacTarget))
+        .help(controller.machinesLabel)
         .popover(isPresented: $isMachinesPresented, arrowEdge: .top) {
             SendToMachinePanel(controller: controller)
         }

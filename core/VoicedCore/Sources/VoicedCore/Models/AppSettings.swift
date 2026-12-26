@@ -284,13 +284,17 @@ public struct AppSettings {
         nonmutating set { set(newValue.rawValue, for: .phoneInputMode) }
     }
 
-    /// The Mac what is sent goes to, by the name it advertises on the network; nil, the default,
-    /// for the first Mac found.
-    public var phoneInputMac: String? {
-        get { string(.phoneInputMac) }
+    /// The machines what is sent goes to, by the names they advertise on the network, sorted;
+    /// empty, the default, until some are chosen. One machine is stored as its name alone, as
+    /// it was before several could be chosen.
+    public var phoneInputMacs: [String] {
+        get {
+            if let names = file[Key.phoneInputMac.rawValue] as? [String] { return names.sorted() }
+            return string(.phoneInputMac).map { [$0] } ?? []
+        }
         nonmutating set {
-            let trimmed = newValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            set(trimmed.isEmpty ? nil : trimmed, for: .phoneInputMac)
+            let names = Set(newValue.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }).sorted()
+            set(names.count > 1 ? names : names.first, for: .phoneInputMac)
         }
     }
 

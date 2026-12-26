@@ -186,13 +186,12 @@ struct ContentView: View {
                                                                 showDate: model.showDate), text: model.displayTexts(line).primary, secondary: model.displayTexts(line).secondary, line: line,
                                            // A command from a hold not sent yet is blue too, with no note.
                                            mac: model.macDelivery(of: line) ?? (model.isUnsentMacCommand(line) ? true : nil))
-                            // The Mac's Claude Code run of a line sent with Run, under it.
-                            if let run = model.claudeRun(forLine: line.id) {
-                                ClaudeRunCard(run: run, labelWidth: timestampColumnWidth, stacked: dynamicTypeSize.isAccessibilitySize,
-                                              connected: model.macLink.connectedName != nil,
-                                              summary: model.runSummary(run),
-                                              open: { openRun = RunSheetID(id: run.id) }) { action in
-                                    model.macLink.send(ClaudeRunCommand(command: action, run: run.id, pending: run.pending?.id))
+                            // The machines' Claude Code runs of a line sent with Run, under it in
+                            // one card.
+                            let runs = model.claudeRuns(forLine: line.id)
+                            if !runs.isEmpty {
+                                ClaudeRunCards(runs: runs, labelWidth: timestampColumnWidth, stacked: dynamicTypeSize.isAccessibilitySize) { run in
+                                    openRun = RunSheetID(id: run.id)
                                 }
                             }
                         }
@@ -852,7 +851,7 @@ struct ContentView: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(Text("电脑"))
-                        .accessibilityValue(model.machineChoiceLabel(model.sendToMacTarget))
+                        .accessibilityValue(model.machinesLabel)
                         .accessibilityIdentifier("machine-button")
                     } else {
                         Color.clear.frame(width: 44, height: 44)

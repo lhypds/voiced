@@ -119,4 +119,45 @@ final class PhoneInputTests: XCTestCase {
         let object = try JSONSerialization.jsonObject(with: data.dropLast()) as? [String: String]
         XCTAssertEqual(object, ["command": "allow", "run": "r1", "pending": "p"])
     }
+
+    func testALineKeepsItsLatestRunOnEachMachine() {
+        func run(_ id: String, on machine: String?, at start: Double, state: ClaudeRun.State = .running) -> ClaudeRun {
+            ClaudeRun(id: id, line: "l", text: "go", folder: "~/", state: state, startedAt: start, machine: machine)
+        }
+        var kept: [ClaudeRun] = []
+        XCTAssertTrue(kept.keep(run("b1", on: "mini", at: 10)))
+        XCTAssertTrue(kept.keep(run("a1", on: "air", at: 11)))
+        XCTAssertEqual(kept.map(\.id), ["a1", "b1"], "one run a machine, by the machines' names")
+
+        kept[0].summary = "Done."
+        XCTAssertFalse(kept.keep(run("a1", on: "air", at: 11)), "nothing new")
+        XCTAssertTrue(kept.keep(run("a1", on: "air", at: 11, state: .done)))
+        XCTAssertEqual(kept[0].summary, "Done.", "the summary written here stays")
+
+        XCTAssertFalse(kept.keep(run("a0", on: "air", at: 5)), "an earlier run does not come back")
+        XCTAssertTrue(kept.keep(run("a2", on: "air", at: 20)))
+        XCTAssertEqual(kept.map(\.id), ["a2", "b1"], "a later run on the machine takes its place")
+        XCTAssertEqual(kept.run(on: "mini")?.id, "b1")
+        XCTAssertEqual(kept.run(on: "elsewhere")?.id, "a2")
+    }
+
+    func testARunKeptBeforeMachinesWereToldApartGivesWay() {
+        var kept = [ClaudeRun(id: "old", line: "l", text: "go", folder: "~/", state: .done, startedAt: 1)]
+        XCTAssertTrue(kept.keep(ClaudeRun(id: "old", line: "l", text: "go", folder: "~/", state: .done, startedAt: 1, machine: "air")))
+        XCTAssertEqual(kept.map(\.machine), ["air"], "the same run, now with its machine")
+        kept = [ClaudeRun(id: "old", line: "l", text: "go", folder: "~/", state: .done, startedAt: 1)]
+        XCTAssertTrue(kept.keep(ClaudeRun(id: "new", line: "l", text: "go", folder: "~/", state: .running, startedAt: 2, machine: "air")))
+        XCTAssertEqual(kept.map(\.id), ["new"])
+    }
+
+    func testARecordWithOneRunALineStillLoads() throws {
+        let old = """
+        {"id":"1","createdAt":0,"updatedAt":0,"lines":[],
+         "claudeRuns":{"l":{"id":"r","line":"l","text":"go","folder":"~/","state":"done"}}}
+        """
+        let record = try JSONDecoder().decode(TranscriptRecord.self, from: Data(old.utf8))
+        XCTAssertEqual(record.claudeRuns?["l"]?.map(\.id), ["r"])
+        let again = try JSONDecoder().decode(TranscriptRecord.self, from: JSONEncoder().encode(record))
+        XCTAssertEqual(again.claudeRuns, record.claudeRuns)
+    }
 }

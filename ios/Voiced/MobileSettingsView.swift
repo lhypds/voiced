@@ -736,34 +736,41 @@ extension MobileTranscriber {
         set { sendToMacMode = newValue ? .typeAndReturn : .type }
     }
 
-    /// Automatic (nil), then the machines found, then the chosen one if it is away.
-    var machineChoices: [String?] {
-        var names = macLink.availableNames
-        if let target = sendToMacTarget, !names.contains(target) { names.append(target) }
-        return [nil] + names
+    /// The machines found, then those chosen that are away.
+    var machineChoices: [String] {
+        let names = macLink.availableNames
+        return names + sendToMacTargets.filter { !names.contains($0) }
     }
 
-    /// A machine choice, with what is connected: the machine automatic found, or whether a chosen
-    /// one is away.
-    func machineChoiceLabel(_ name: String?) -> Text {
-        let separator = Text(verbatim: " · ")
-        guard let name else {
-            guard sendToMacTarget == nil else { return Text("自动") }
-            return Text("自动") + separator + (macLink.connectedName.map { Text(verbatim: $0) } ?? Text("正在查找…"))
-        }
-        return macLink.availableNames.contains(name) ? Text(verbatim: name) : Text(verbatim: name) + separator + Text("未找到")
+    func isMachineChosen(_ name: String) -> Bool { sendToMacTargets.contains(name) }
+
+    /// Chooses a machine as well as those chosen, or takes it out again.
+    func toggleMachine(_ name: String) {
+        var targets = sendToMacTargets
+        if let index = targets.firstIndex(of: name) { targets.remove(at: index) } else { targets.append(name) }
+        sendToMacTargets = targets.sorted()
     }
 
-    /// Under a machine in the list, in grey: its system and address, as its service says; under
-    /// Automatic, those of the machine it connected to.
-    func machineChoiceDetail(_ name: String?) -> Text? {
-        guard let name = name ?? macLink.connectedName,
-              let parts = macLink.machines[name]?.parts, !parts.isEmpty else { return nil }
+    /// Where what is sent goes, in a line: the machines chosen, or that none is.
+    var machinesLabel: Text {
+        guard let first = sendToMacTargets.first else { return Text("未选择电脑") }
+        return sendToMacTargets.dropFirst().reduce(machineChoiceLabel(first)) { $0 + Text(verbatim: ", ") + machineChoiceLabel($1) }
+    }
+
+    /// A machine choice, with whether a chosen one is away.
+    func machineChoiceLabel(_ name: String) -> Text {
+        macLink.availableNames.contains(name) ? Text(verbatim: name) : Text(verbatim: name) + Text(verbatim: " · ") + Text("未找到")
+    }
+
+    /// Under a machine in the list, in grey: its system and address, as its service says.
+    func machineChoiceDetail(_ name: String) -> Text? {
+        guard let parts = macLink.machines[name]?.parts, !parts.isEmpty else { return nil }
         return Text(verbatim: parts.joined(separator: " · "))
     }
 }
 
-/// "Send to machine" at hand, opened from the main screen's machine button: which machine, and
+/// "Send to machine" at hand, opened from the main screen's machine button: which machines (one,
+/// or several for the same command to go to each), and
 /// what it does with what is sent, the same settings as in Settings, on one page with Done.
 struct SendToMachineSheet: View {
     @EnvironmentObject private var model: MobileTranscriber
@@ -789,9 +796,10 @@ struct SendToMachineSheet: View {
                 } header: { Text("方式") }
                     .listRowBackground(Color.white)
                 Section {
-                    // Choosing one leaves the sheet open, for the settings above.
+                    // A tap on a machine chooses it as well, or takes it out again. Choosing leaves
+                    // the sheet open, for the settings above.
                     ForEach(model.machineChoices, id: \.self) { name in
-                        Button { model.sendToMacTarget = name } label: {
+                        Button { model.toggleMachine(name) } label: {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
                                     model.machineChoiceLabel(name).foregroundStyle(MobileTheme.ink)
@@ -800,7 +808,7 @@ struct SendToMachineSheet: View {
                                     }
                                 }
                                 Spacer()
-                                if model.sendToMacTarget == name {
+                                if model.isMachineChosen(name) {
                                     Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(MobileTheme.accent)
                                 }
                             }
@@ -808,7 +816,11 @@ struct SendToMachineSheet: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityAddTraits(model.sendToMacTarget == name ? .isSelected : [])
+                        .accessibilityAddTraits(model.isMachineChosen(name) ? .isSelected : [])
+                    }
+                    // None found yet, and none chosen that is away.
+                    if model.machineChoices.isEmpty {
+                        Text("正在查找…").foregroundStyle(.secondary)
                     }
                 } header: { Text("电脑") }
                     .listRowBackground(Color.white)

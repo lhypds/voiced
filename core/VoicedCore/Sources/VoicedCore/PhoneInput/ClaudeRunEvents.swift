@@ -50,9 +50,14 @@ public struct ClaudeRun: Codable, Equatable, Identifiable, Sendable {
     /// The AI's one-sentence summary of how the run went, written on the device once it ended and
     /// kept with the record; the Mac never sends it.
     public var summary: String?
+    /// The machine the run is on, by its name on the network, set on the device from the
+    /// connection the run was heard of on and kept with the record; the machine never sends it.
+    /// Nil for runs kept before machines were told apart.
+    public var machine: String?
 
     public init(id: String, line: String?, text: String, folder: String, state: State, startedAt: Double? = nil,
-                endedAt: Double? = nil, pending: Pending? = nil, items: [ClaudeRunItem]? = [], summary: String? = nil) {
+                endedAt: Double? = nil, pending: Pending? = nil, items: [ClaudeRunItem]? = [], summary: String? = nil,
+                machine: String? = nil) {
         self.id = id
         self.line = line
         self.text = text
@@ -63,6 +68,7 @@ public struct ClaudeRun: Codable, Equatable, Identifiable, Sendable {
         self.pending = pending
         self.items = items
         self.summary = summary
+        self.machine = machine
     }
 
     /// The tool in use right now: the last one called and not yet finished.
@@ -105,6 +111,38 @@ public struct ClaudeRun: Codable, Equatable, Identifiable, Sendable {
         run.startedAt = nil
         run.endedAt = nil
         return run
+    }
+}
+
+/// The runs kept for one transcript line: the latest on each machine the line was sent to, in the
+/// order of the machines' names.
+extension Array where Element == ClaudeRun {
+    /// Takes in a run as its machine reports it: a change to a run kept, a later run on the same
+    /// machine, or the first run on another machine. The summary written here for the run stays,
+    /// as the machine never sends one. Returns whether anything changed.
+    @discardableResult
+    public mutating func keep(_ reported: ClaudeRun) -> Bool {
+        if let index = firstIndex(where: { $0.id == reported.id }) {
+            var run = reported
+            run.summary = self[index].summary
+            run.machine = reported.machine ?? self[index].machine
+            guard self[index] != run else { return false }
+            self[index] = run
+            return true
+        }
+        // A run kept before machines were told apart gives way to a later one, as the run of
+        // the same machine does.
+        let replaced = indices.filter { self[$0].machine == reported.machine || self[$0].machine == nil }
+        guard replaced.allSatisfy({ (reported.startedAt ?? .infinity) >= (self[$0].startedAt ?? .infinity) }) else { return false }
+        for index in replaced.reversed() { remove(at: index) }
+        append(reported)
+        sort { ($0.machine ?? "") < ($1.machine ?? "") }
+        return true
+    }
+
+    /// The run on `machine`, else the first: what the line came to there.
+    public func run(on machine: String?) -> ClaudeRun? {
+        first { $0.machine == machine } ?? first
     }
 }
 

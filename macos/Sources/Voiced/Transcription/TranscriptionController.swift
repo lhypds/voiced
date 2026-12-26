@@ -290,10 +290,9 @@ final class TranscriptionController: ObservableObject {
 
     // MARK: Send to machine
 
-    /// Finds the machines running the voiced service and sends commands to one.
+    /// Finds the machines running the voiced service and sends commands to those chosen.
     let macLink = PhoneInputSender()
     private var macLinkForwarding: AnyCancellable?
-    private var machineSendingRecalling: AnyCancellable?
     @Published var sendToMacEnabled: Bool {
         didSet { settings.phoneInput = sendToMacEnabled; configureMacLink() }
     }
@@ -347,12 +346,14 @@ final class TranscriptionController: ObservableObject {
     @Published var sendToMacMode: PhoneInput.Mode {
         didSet { settings.phoneInputMode = sendToMacMode; rememberSending() }
     }
-    /// The machine chosen; nil connects to whichever is found, a Mac first.
-    @Published var sendToMacTarget: String? {
+    /// The machines chosen, sorted: what is sent goes to each. Empty until the user chooses some.
+    @Published var sendToMacTargets: [String] {
         didSet {
-            settings.phoneInputMac = sendToMacTarget
-            macLink.preferredName = sendToMacTarget
-            recallSending(for: sendToMacTarget ?? macLink.connectedName)
+            guard sendToMacTargets != oldValue else { return }
+            settings.phoneInputMacs = sendToMacTargets
+            macLink.preferredNames = sendToMacTargets
+            // One machine is sent to the way it was last time; several share the current way.
+            if sendToMacTargets.count == 1 { recallSending(for: sendToMacTargets.first) }
         }
     }
     @Published var claudeFolder: String {
@@ -370,9 +371,10 @@ final class TranscriptionController: ObservableObject {
     /// Counts the holds for the machine that heard nothing: each opens the TYPE row, where the
     /// command is typed instead.
     @Published private(set) var typeCommandRequests = 0
-    /// The latest Claude Code run of each line of the current record, kept with the record so it
-    /// is still there once the service or the app has restarted.
-    @Published private(set) var claudeRuns: [String: ClaudeRun] = [:]
+    /// The Claude Code runs of each line of the current record, the latest on each machine it was
+    /// sent to, kept with the record so they are still there once the service or the app has
+    /// restarted.
+    @Published private(set) var claudeRuns: [String: [ClaudeRun]] = [:]
     private var macRunsKeeping: AnyCancellable?
     /// Saves the runs once streamed text has settled a little.
     private var runSave: Task<Void, Never>?
@@ -520,7 +522,7 @@ final class TranscriptionController: ObservableObject {
         readRunSummary = settings.readRunSummary
         speakHints = settings.speakHints
         sendToMacMode = settings.phoneInputMode
-        sendToMacTarget = settings.phoneInputMac
+        sendToMacTargets = settings.phoneInputMacs
         claudeFolder = settings.claudeFolder
         machineSending = settings.phoneInputMachines
         pinLanguageToEngine()
@@ -540,11 +542,6 @@ final class TranscriptionController: ObservableObject {
         configureAI()
         aiForwarding = ai.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
         macLinkForwarding = macLink.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
-        // Automatic: the machine it connects to is sent to the way it was last time.
-        machineSendingRecalling = macLink.$connectedName.removeDuplicates().receive(on: RunLoop.main).sink { [weak self] name in
-            guard let self, self.sendToMacTarget == nil, let name else { return }
-            self.recallSending(for: name)
-        }
         macRunsKeeping = macLink.$runs.receive(on: RunLoop.main).sink { [weak self] runs in
             self?.keep(runs)
             self?.ai.watch(runs)
@@ -1213,51 +1210,61 @@ final class TranscriptionController: ObservableObject {
         deleteLine(line)
     }
 
-    /// Sends a line to the machine in the chosen mode and keeps the outcome with the record.
+    /// Sends a line to every machine connected in the chosen mode and keeps the outcome with the
+    /// record. Returns whether it went out to any.
     @discardableResult
     func sendLineToMac(_ line: TranscriptLine) -> Bool {
         guard sendToMacEnabled, lines.contains(where: { $0.id == line.id }) else { return false }
-        let delivered = macLink.send(line.text, mode: sendToMacMode, folder: claudeFolder, line: line.id,
-                                     record: currentRecordID ?? pendingRecord?.id, history: sendToMacMode == .claude ? claudeHistory(before: line) : nil)
+        let runs = sendToMacMode == .claude
+        // Each machine is told its own conversation so far.
+        let sent = macLink.connectedNames.flatMap { name in
+            macLink.send(line.text, mode: sendToMacMode, folder: claudeFolder, line: line.id,
+                         record: currentRecordID ?? pendingRecord?.id,
+                         history: runs ? claudeHistory(before: line, on: name) : nil, to: name)
+        }
+        let delivered = !sent.isEmpty
         macDeliveries[line.id] = delivered
-        if delivered { macCommands.remove(line.id) }
+        if delivered {
+            macCommands.remove(line.id)
+            // Sent again: the runs on machines it did not go to this time are of the line before.
+            if runs, let kept = claudeRuns[line.id] {
+                let still = kept.filter { $0.machine.map(sent.contains) ?? false }
+                claudeRuns[line.id] = still.isEmpty ? nil : still
+            }
+        }
         persistTranscript()
         return delivered
     }
 
-    /// What the earlier lines sent with Run came to, oldest first, so Claude knows the conversation.
-    private func claudeHistory(before line: TranscriptLine) -> [ClaudeExchange] {
+    /// What the earlier lines sent with Run came to on `machine`, oldest first, so Claude knows
+    /// the conversation; for a line not run there, what it came to on another.
+    private func claudeHistory(before line: TranscriptLine, on machine: String) -> [ClaudeExchange] {
         guard let index = lines.firstIndex(where: { $0.id == line.id }) else { return [] }
         return lines[..<index].compactMap { earlier in
-            guard let run = claudeRun(forLine: earlier.id), let answer = run.conclusion else { return nil }
+            guard let run = claudeRuns(forLine: earlier.id).run(on: machine), let answer = run.conclusion else { return nil }
             return ClaudeExchange(prompt: run.text, answer: answer)
         }
     }
 
     // MARK: Claude Code runs
 
-    /// The run shown under a line: the machine's, while it still keeps it, or else the one kept
-    /// with the record.
-    func claudeRun(forLine id: String) -> ClaudeRun? {
-        macLink.latestRun(forLine: id) ?? claudeRuns[id]?.asStored
-    }
-
-    /// A run by its id, from the machine or kept with the current record.
-    func claudeRun(id: String) -> ClaudeRun? {
-        macLink.runs[id] ?? claudeRuns.values.first { $0.id == id }?.asStored
+    /// The runs shown under a line, one for each machine it was sent to, by the machines' names:
+    /// each as its machine reports it, while it still keeps it, or else as kept with the record.
+    func claudeRuns(forLine id: String) -> [ClaudeRun] {
+        (claudeRuns[id] ?? []).map { macLink.runs[$0.id] ?? $0.asStored }
     }
 
     /// The AI's summary of a finished run, shown in its bubble in place of what Claude wrote last.
     func runSummary(_ run: ClaudeRun) -> String? {
         if let summary = ai.runSummaries[run.id] { return summary }
-        guard let line = run.line, let kept = claudeRuns[line], kept.id == run.id else { return nil }
-        return kept.summary
+        guard let line = run.line else { return nil }
+        return claudeRuns[line]?.first { $0.id == run.id }?.summary
     }
 
     /// Keeps a run's new summary with the record, and reads it aloud when asked to.
     private func summarized(_ run: ClaudeRun, _ summary: String) {
-        if let line = run.line, claudeRuns[line]?.id == run.id {
-            claudeRuns[line]?.summary = summary
+        if let line = run.line, let index = claudeRuns[line]?.firstIndex(where: { $0.id == run.id }) {
+            claudeRuns[line]?[index].summary = summary
             persistTranscript()
         }
         if readRunSummary { speak(summary, as: .runSummary) }
@@ -1301,19 +1308,15 @@ final class TranscriptionController: ObservableObject {
         _ = macLink.send(ClaudeRunCommand(command: action, run: run.id, pending: action == .stop ? nil : run.pending?.id))
     }
 
-    /// Keeps each current line's latest run, as the machine reports it.
+    /// Keeps each current line's latest run on each machine, as the machines report them.
     private func keep(_ runs: [String: ClaudeRun]) {
-        let latest = Dictionary(grouping: runs.values.filter { $0.line != nil }, by: { $0.line! })
-            .compactMapValues { $0.max { ($0.startedAt ?? .infinity) < ($1.startedAt ?? .infinity) } }
         var changed = false
-        for (line, reported) in latest where lines.contains(where: { $0.id == line }) {
-            var run = reported
-            if let kept = claudeRuns[line] {
-                // The machine never sends the summary written here.
-                if kept.id == run.id { run.summary = kept.summary; guard kept != run else { continue } }
-                else { guard (run.startedAt ?? .infinity) >= (kept.startedAt ?? .infinity) else { continue } }
-            }
-            claudeRuns[line] = run
+        // Oldest first, so a line's latest run on a machine is the one left.
+        for run in runs.values.sorted(by: { ($0.startedAt ?? .infinity) < ($1.startedAt ?? .infinity) }) {
+            guard let line = run.line, lines.contains(where: { $0.id == line }) else { continue }
+            var kept = claudeRuns[line] ?? []
+            guard kept.keep(run) else { continue }
+            claudeRuns[line] = kept
             changed = true
         }
         guard changed, runSave == nil else { return }
@@ -1338,41 +1341,47 @@ final class TranscriptionController: ObservableObject {
         set { sendToMacMode = newValue ? .typeAndReturn : .type }
     }
 
-    /// Automatic (nil), then the machines found, then the chosen one if it is away.
-    var machineChoices: [String?] {
-        var names = macLink.availableNames
-        if let target = sendToMacTarget, !names.contains(target) { names.append(target) }
-        return [nil] + names
+    /// The machines found, then those chosen that are away.
+    var machineChoices: [String] {
+        let names = macLink.availableNames
+        return names + sendToMacTargets.filter { !names.contains($0) }
     }
 
-    /// A machine choice, with what is connected: the machine automatic found, or whether a chosen
-    /// one is away.
-    func machineChoiceLabel(_ name: String?) -> String {
-        guard let name else {
-            guard sendToMacTarget == nil else { return strings.automatic }
-            return strings.automatic + " · " + (macLink.connectedName ?? strings.searchingMachines)
-        }
-        return macLink.availableNames.contains(name) ? name : name + " · " + strings.machineNotFound
+    func isMachineChosen(_ name: String) -> Bool { sendToMacTargets.contains(name) }
+
+    /// Chooses a machine as well as those chosen, or takes it out again.
+    func toggleMachine(_ name: String) {
+        var targets = sendToMacTargets
+        if let index = targets.firstIndex(of: name) { targets.remove(at: index) } else { targets.append(name) }
+        sendToMacTargets = targets.sorted()
     }
 
-    /// Under a machine, in grey: its system and address; under Automatic, those of the machine
-    /// it connected to.
-    func machineChoiceDetail(_ name: String?) -> String? {
-        guard let name = name ?? macLink.connectedName,
-              let parts = macLink.machines[name]?.parts, !parts.isEmpty else { return nil }
+    /// Where what is sent goes, in a line: the machines chosen, or that none is.
+    var machinesLabel: String {
+        sendToMacTargets.isEmpty ? strings.noMachineChosen : sendToMacTargets.map { machineChoiceLabel($0) }.joined(separator: ", ")
+    }
+
+    /// A machine choice, with whether a chosen one is away.
+    func machineChoiceLabel(_ name: String) -> String {
+        macLink.availableNames.contains(name) ? name : name + " · " + strings.machineNotFound
+    }
+
+    /// Under a machine, in grey: its system and address.
+    func machineChoiceDetail(_ name: String) -> String? {
+        guard let parts = macLink.machines[name]?.parts, !parts.isEmpty else { return nil }
         return parts.joined(separator: " · ")
     }
 
-    /// The machine sent to now: the one chosen, else the one Automatic connected to.
-    private var sendingMachine: String? { sendToMacTarget ?? macLink.connectedName }
-
-    /// Keeps the current way of sending for the machine sent to now.
+    /// Keeps the current way of sending for the machines chosen.
     private func rememberSending() {
-        guard !recallingSending, let name = sendingMachine else { return }
+        guard !recallingSending else { return }
         let sending = AppSettings.MachineSending(mode: sendToMacMode, folder: claudeFolder)
-        guard machineSending[name] != sending else { return }
-        machineSending[name] = sending
-        settings.phoneInputMachines = machineSending
+        var changed = false
+        for name in sendToMacTargets where machineSending[name] != sending {
+            machineSending[name] = sending
+            changed = true
+        }
+        if changed { settings.phoneInputMachines = machineSending }
     }
 
     /// Sends to `name` the way it was last sent to; a machine never sent to keeps the current way.
@@ -1385,7 +1394,7 @@ final class TranscriptionController: ObservableObject {
     }
 
     private func configureMacLink() {
-        macLink.preferredName = sendToMacTarget
+        macLink.preferredNames = sendToMacTargets
         if sendToMacEnabled {
             macLink.start()
         } else {

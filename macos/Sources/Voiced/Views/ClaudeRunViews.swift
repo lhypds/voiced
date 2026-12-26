@@ -18,11 +18,18 @@ private func elapsed(_ run: ClaudeRun, now: Date) -> Double? {
 /// The machine's Claude Code run of a line sent with Run, under the line: what it is doing now,
 /// or how it ended, with the AI's summary of the result or else what Claude said last. A tool waiting for permission is allowed or
 /// denied right here. A click unfolds the whole run below, in a box of limited height that
-/// scrolls; another click on the top of the bubble folds it again.
+/// scrolls; another click on the top of the bubble folds it again. A line sent to several machines
+/// has its runs in the one bubble, with a tab for each machine at the top to switch between them.
 struct ClaudeRunRow: View {
     @ObservedObject var controller: TranscriptionController
-    let run: ClaudeRun
+    /// The line's run on each machine it was sent to; never empty.
+    let runs: [ClaudeRun]
     let timestampWidth: CGFloat
+
+    /// The machine whose tab is open; nil, or a machine without a run any more, shows the first.
+    @State private var selectedMachine: String?
+    /// The run shown: the open tab's.
+    private var run: ClaudeRun { runs.first { $0.machine == selectedMachine } ?? runs[0] }
 
     @State private var isHovering = false
     @State private var isExpanded = false
@@ -33,7 +40,7 @@ struct ClaudeRunRow: View {
     private static let maxTranscriptHeight: CGFloat = 540
 
     private var strings: AppStrings { controller.strings }
-    private var connected: Bool { controller.macLink.connectedName != nil }
+    private var connected: Bool { controller.macLink.isConnected(to: run.machine) }
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: Theme.rowSpacing) {
@@ -68,6 +75,7 @@ struct ClaudeRunRow: View {
 
     private var content: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if runs.count > 1 { tabs }
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 ClaudeRunStatus(run: run, strings: strings)
                 Spacer(minLength: 4)
@@ -108,6 +116,51 @@ struct ClaudeRunRow: View {
                     .foregroundStyle(Theme.accent)
                     .lineLimit(run.state.isGoing ? 3 : 4)
             }
+        }
+    }
+
+    /// A tab for each machine the line ran on, with a dot for how its run stands; the open one is
+    /// filled. They scroll sideways when there are more than fit.
+    private var tabs: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 6) {
+                ForEach(runs) { candidate in
+                    let isOpen = candidate.id == run.id
+                    Button {
+                        guard !isOpen else { return }
+                        // Which results are opened is by item, and the items are the other run's.
+                        expandedResults = []
+                        selectedMachine = candidate.machine
+                    } label: {
+                        HStack(spacing: 5) {
+                            Circle().fill(tabColor(candidate)).frame(width: 6, height: 6)
+                            Text(verbatim: candidate.machine ?? "–")
+                                .font(.system(size: 12, weight: isOpen ? .semibold : .regular))
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .foregroundStyle(isOpen ? claudeAccent : .secondary)
+                        .background(Capsule().fill(claudeAccent.opacity(isOpen ? 0.2 : 0)))
+                        .overlay(Capsule().strokeBorder(claudeAccent.opacity(isOpen ? 0 : 0.3), lineWidth: 1))
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .scrollIndicators(.never)
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+    }
+
+    /// A tab's dot: Claude's colour while its run goes on, orange while it waits to be allowed a
+    /// tool, then green, red or grey for done, failed or stopped.
+    private func tabColor(_ run: ClaudeRun) -> Color {
+        switch run.state {
+        case .queued, .running: run.pending != nil ? .orange : claudeAccent
+        case .done: .green
+        case .failed: .red
+        case .stopped: .secondary
         }
     }
 
@@ -247,7 +300,7 @@ private struct RunTranscript: View {
     @Binding var expandedResults: Set<Int>
 
     private var strings: AppStrings { controller.strings }
-    private var connected: Bool { controller.macLink.connectedName != nil }
+    private var connected: Bool { controller.macLink.isConnected(to: run.machine) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {

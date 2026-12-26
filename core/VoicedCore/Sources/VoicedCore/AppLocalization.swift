@@ -435,7 +435,7 @@ public struct AppStrings: Sendable {
     public var pressReturnAfterTyping: String { value("输入后按回车", "入力後に Return を押す", "Press Return after typing", "Appuyer sur Retour après la saisie", "Pulsar Intro después de escribir", "Nach dem Eingeben Return drücken") }
     public var machines: String { value("电脑", "コンピュータ", "Machine", "Ordinateur", "Ordenador", "Computer") }
     public var refreshList: String { value("刷新列表", "リストを更新", "Refresh list", "Actualiser la liste", "Actualizar lista", "Liste aktualisieren") }
-    public var automatic: String { value("自动", "自動", "Automatic", "Automatique", "Automático", "Automatisch") }
+    public var noMachineChosen: String { value("未选择电脑", "コンピュータ未選択", "No machine chosen", "Aucun ordinateur choisi", "Ningún equipo elegido", "Kein Computer gewählt") }
     public var searchingMachines: String { value("正在查找…", "検索中…", "Searching…", "Recherche…", "Buscando…", "Suche…") }
     public var machineNotFound: String { value("未找到", "見つかりません", "Not found", "Introuvable", "No encontrado", "Nicht gefunden") }
     public var discardCommand: String { value("取消发送", "送信をやめる", "Discard", "Abandonner l’envoi", "Descartar", "Verwerfen") }

@@ -17,6 +17,19 @@ final class AppSettingsTests: XCTestCase {
         super.tearDown()
     }
 
+    func testSeveralMachinesCanBeSentToAndOneIsStoredAsItsName() throws {
+        let settings = AppSettings(fileURL: fileURL)
+        XCTAssertEqual(settings.phoneInputMacs, [], "automatic by default")
+        settings.phoneInputMacs = ["mini", "air", "mini"]
+        XCTAssertEqual(AppSettings(fileURL: fileURL).phoneInputMacs, ["air", "mini"])
+        settings.phoneInputMacs = ["air"]
+        let stored = try JSONSerialization.jsonObject(with: Data(contentsOf: fileURL)) as? [String: Any]
+        XCTAssertEqual(stored?["phoneInputMac"] as? String, "air", "as before several could be chosen")
+        XCTAssertEqual(AppSettings(fileURL: fileURL).phoneInputMacs, ["air"])
+        settings.phoneInputMacs = []
+        XCTAssertEqual(AppSettings(fileURL: fileURL).phoneInputMacs, [])
+    }
+
     func testAIHintLanguageLockIsOffByDefaultAndKeepsItsChoice() {
         let settings = AppSettings(fileURL: fileURL)
         XCTAssertFalse(settings.aiHintLanguageLocked)

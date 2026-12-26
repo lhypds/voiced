@@ -171,42 +171,55 @@ public struct MachineInfo: Equatable, Sendable {
     }
 }
 
-/// The phone's side: finds a machine (Mac or Windows) running the voiced service on the local
-/// network, keeps a connection to it and sends it sentences. Connects to the machine chosen by
-/// name, or with none chosen to the first Mac found by name, else the first machine, and looks
-/// again whenever the connection ends. A sentence sent while no machine is connected is dropped rather than typed late. The
-/// machine tells it over the same connection how the Claude Code runs of Run sentences go.
+/// The phone's side: finds the machines (Mac or Windows) running the voiced service on the local
+/// network, keeps a connection to each one sent to and sends them sentences. Connects to every
+/// machine chosen by name, and to none while none is chosen, and looks again whenever a
+/// connection ends. A sentence sent while no machine is
+/// connected is dropped rather than typed late. Each machine tells it over the same connection
+/// how the Claude Code runs of Run sentences go.
 @MainActor
 public final class PhoneInputSender: ObservableObject {
-    /// The name of the Mac sentences go to; nil while none is connected.
-    @Published public private(set) var connectedName: String?
+    /// The names of the machines sentences go to, sorted; empty while none is connected.
+    @Published public private(set) var connectedNames: [String] = []
     /// The names of the machines found on the network, sorted.
     @Published public private(set) var availableNames: [String] = []
     /// What each machine found says about itself, by name; kept for machines no longer found, so a
     /// chosen machine that is away still shows what it was.
     @Published public private(set) var machines: [String: MachineInfo] = [:]
-    /// Whether the sender is looking for, or connected to, a Mac.
+    /// Whether the sender is looking for, or connected to, a machine.
     @Published public private(set) var isActive = false
-    /// The Mac's Claude Code runs, by id, as last heard; replaced whenever a connection opens.
+    /// The machines' Claude Code runs, by id, as last heard, each with the machine it is on; a
+    /// machine's are replaced whenever a connection to it opens.
     @Published public private(set) var runs: [String: ClaudeRun] = [:]
-    /// The Mac to connect to, by its Bonjour name; nil for the first found. While the chosen Mac
-    /// is not on the network nothing is connected, rather than sending to another Mac.
-    public var preferredName: String? {
+    /// The machines to connect to, by their Bonjour names; empty connects to none. A chosen
+    /// machine that is not on the network is not connected, and no other takes its place.
+    public var preferredNames: [String] = [] {
         didSet {
-            guard preferredName != oldValue else { return }
-            if let connection, let preferredName, connectionName != preferredName {
-                connection.cancel()
-                dropConnection()
-            }
-            connectIfIdle()
+            guard Set(preferredNames) != Set(oldValue) else { return }
+            reconcile()
         }
+    }
+
+    /// The first machine connected, for where one stands for all: nil while none is.
+    public var connectedName: String? { connectedNames.first }
+
+    /// Whether `machine` is connected; with nil, whether any machine is.
+    public func isConnected(to machine: String?) -> Bool {
+        machine.map(connectedNames.contains) ?? !connectedNames.isEmpty
+    }
+
+    private struct Link {
+        let connection: NWConnection
+        /// Whether the connection has opened, so sentences can go out on it.
+        var ready = false
     }
 
     private let queue = DispatchQueue(label: "Voiced.PhoneInputSender")
     private var browser: NWBrowser?
-    private var connection: NWConnection?
-    /// The name of the Mac `connection` goes to, from before it is ready.
-    private var connectionName: String?
+    /// The connections open or opening, by the machine's name.
+    private var links: [String: Link] = [:]
+    /// Each machine's runs, by its name and then the run's id.
+    private var machineRuns: [String: [String: ClaudeRun]] = [:]
     private var results: [NWBrowser.Result] = []
     private var retry: Task<Void, Never>?
 
@@ -239,9 +252,9 @@ public final class PhoneInputSender: ObservableObject {
         browser = nil
         results = []
         availableNames = []
-        if let connection, connectedName == nil {
-            connection.cancel()
-            dropConnection()
+        for (name, link) in links where !link.ready {
+            link.connection.cancel()
+            links[name] = nil
         }
         start()
     }
@@ -259,47 +272,48 @@ public final class PhoneInputSender: ObservableObject {
         browser = nil
         results = []
         availableNames = []
-        connection?.cancel()
-        dropConnection()
+        for link in links.values { link.connection.cancel() }
+        links = [:]
+        publishConnected()
     }
 
-    /// Sends one sentence, for the Mac to handle as `mode` says; `folder` is where Claude Code
-    /// runs it in `claude` mode, with `history`, the conversation so far, for Claude to refer to,
-    /// and `record`, the record it is in: a sentence of another record starts a new conversation.
-    /// Returns false when no Mac is connected, so nothing went out.
+    /// Sends one sentence to `name`, or with nil to every machine connected, to handle as `mode`
+    /// says; `folder` is where Claude Code runs it in `claude` mode, with `history`, the
+    /// conversation so far, for Claude to refer to, and `record`, the record it is in: a sentence
+    /// of another record starts a new conversation. Returns the machines it went out to: none
+    /// when none is connected.
     @discardableResult
     public func send(_ text: String, mode: PhoneInput.Mode = .type, folder: String? = nil, line: String? = nil,
-                     record: String? = nil, history: [ClaudeExchange]? = nil) -> Bool {
-        guard let connection, connectedName != nil else { return false }
+                     record: String? = nil, history: [ClaudeExchange]? = nil, to name: String? = nil) -> [String] {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return false }
-        connection.send(content: PhoneInput.encode(trimmed, mode: mode, folder: mode == .claude ? folder : nil,
-                                                   line: mode == .claude ? line : nil,
-                                                   record: mode == .claude ? record : nil,
-                                                   history: mode == .claude && history?.isEmpty == false ? history : nil),
-                        completion: sent(on: connection))
-        return true
+        guard !trimmed.isEmpty else { return [] }
+        let data = PhoneInput.encode(trimmed, mode: mode, folder: mode == .claude ? folder : nil,
+                                     line: mode == .claude ? line : nil,
+                                     record: mode == .claude ? record : nil,
+                                     history: mode == .claude && history?.isEmpty == false ? history : nil)
+        let names = connectedNames.filter { name == nil || $0 == name }
+        for name in names {
+            guard let connection = links[name]?.connection else { continue }
+            connection.send(content: data, completion: sent(on: connection, name: name))
+        }
+        return names
     }
 
-    /// Stops a run, or allows or denies the tool it waits on. Returns false when no Mac is connected.
+    /// Stops a run, or allows or denies the tool it waits on, on the machine the run is on.
+    /// Returns false when that machine is not connected.
     @discardableResult
     public func send(_ command: ClaudeRunCommand) -> Bool {
-        guard let connection, connectedName != nil else { return false }
-        connection.send(content: PhoneInput.encode(command), completion: sent(on: connection))
+        guard let name = runs[command.run]?.machine, let link = links[name], link.ready else { return false }
+        link.connection.send(content: PhoneInput.encode(command), completion: sent(on: link.connection, name: name))
         return true
     }
 
     /// A send that fails means the connection is no longer of use.
-    private func sent(on connection: NWConnection) -> NWConnection.SendCompletion {
+    private func sent(on connection: NWConnection, name: String) -> NWConnection.SendCompletion {
         .contentProcessed { [weak self] error in
             guard error != nil else { return }
-            Task { @MainActor in self?.lose(connection) }
+            Task { @MainActor in self?.lose(connection, name: name) }
         }
-    }
-
-    /// The latest run for a transcript line.
-    public func latestRun(forLine line: String) -> ClaudeRun? {
-        runs.values.filter { $0.line == line }.max { ($0.startedAt ?? .infinity) < ($1.startedAt ?? .infinity) }
     }
 
     private func browsed(_ results: Set<NWBrowser.Result>, by browser: NWBrowser) {
@@ -314,20 +328,7 @@ public final class PhoneInputSender: ObservableObject {
             }
         }
         if machines != self.machines { self.machines = machines }
-        preferMac()
-        connectIfIdle()
-    }
-
-    /// With no machine chosen, a Mac is preferred: one found only after a Windows machine was
-    /// connected to (machines are found one after another) takes over, unless a Claude Code run is
-    /// going on the Windows one, which the switch would cut off.
-    private func preferMac() {
-        guard preferredName == nil, let connection, let current = connectionName,
-              machines[current]?.platform == .windows,
-              !runs.values.contains(where: { $0.state.isGoing }),
-              results.contains(where: { machines[Self.name(of: $0.endpoint)]?.platform != .windows }) else { return }
-        connection.cancel()
-        dropConnection()
+        reconcile()
     }
 
     private func restartBrowser(_ failed: NWBrowser) {
@@ -337,16 +338,25 @@ public final class PhoneInputSender: ObservableObject {
         scheduleRetry { $0.start() }
     }
 
-    private func connectIfIdle() {
-        guard isActive, connection == nil else { return }
-        // The machine chosen, or with none chosen the first Mac found, else the first found. A
-        // service that does not say its system is taken for a Mac's, as all were before Windows.
-        let result = preferredName.map { name in results.first { Self.name(of: $0.endpoint) == name } }
-            ?? results.first { machines[Self.name(of: $0.endpoint)]?.platform != .windows }
-            ?? results.first
-        guard let result else { return }
+    /// Brings the connections in line with the machines chosen.
+    private func reconcile() {
+        guard isActive else { return }
+        let wanted = preferredNames
+        for name in links.keys where !wanted.contains(name) { drop(name) }
+        for name in wanted where links[name] == nil {
+            guard let result = results.first(where: { Self.name(of: $0.endpoint) == name }) else { continue }
+            connect(to: result, name: name)
+        }
+        // The runs of a machine no longer sent to are not followed any more.
+        let followed = machineRuns.filter { wanted.contains($0.key) }
+        if followed.count != machineRuns.count {
+            machineRuns = followed
+            publishRuns()
+        }
+    }
+
+    private func connect(to result: NWBrowser.Result, name: String) {
         let connection = NWConnection(to: result.endpoint, using: Self.parameters)
-        let name = Self.name(of: result.endpoint)
         connection.stateUpdateHandler = { [weak self] state in
             Task { @MainActor in self?.update(connection, name: name, state: state) }
         }
@@ -354,59 +364,88 @@ public final class PhoneInputSender: ObservableObject {
         // retries, so sentences would seem sent: it counts as lost as soon as it cannot be used.
         connection.viabilityUpdateHandler = { [weak self] viable in
             guard !viable else { return }
-            Task { @MainActor in self?.lose(connection) }
+            Task { @MainActor in self?.lose(connection, name: name) }
         }
-        self.connection = connection
-        connectionName = name
+        links[name] = Link(connection: connection)
         connection.start(queue: queue)
-        receive(on: connection, decoder: PhoneInput.EventDecoder())
+        receive(on: connection, name: name, decoder: PhoneInput.EventDecoder())
     }
 
-    /// Reads the Mac's run events until the connection ends.
-    private nonisolated func receive(on connection: NWConnection, decoder: PhoneInput.EventDecoder) {
+    /// Reads the machine's run events until the connection ends.
+    private nonisolated func receive(on connection: NWConnection, name: String, decoder: PhoneInput.EventDecoder) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { [weak self] data, _, isComplete, error in
             var decoder = decoder
             let events = data.map { decoder.feed($0) } ?? []
             if !events.isEmpty {
-                Task { @MainActor in self?.apply(events, from: connection) }
+                Task { @MainActor in self?.apply(events, from: connection, name: name) }
             }
             if isComplete || error != nil {
                 connection.cancel()
             } else {
-                self?.receive(on: connection, decoder: decoder)
+                self?.receive(on: connection, name: name, decoder: decoder)
             }
         }
     }
 
-    private func apply(_ events: [ClaudeRunEvent], from connection: NWConnection) {
-        guard self.connection === connection else { return }
-        var runs = self.runs
+    private func apply(_ events: [ClaudeRunEvent], from connection: NWConnection, name: String) {
+        guard links[name]?.connection === connection else { return }
+        var runs = machineRuns[name] ?? [:]
         for event in events { event.apply(to: &runs) }
-        self.runs = runs
+        machineRuns[name] = runs
+        publishRuns()
+    }
+
+    /// The runs of every machine followed, each marked with its machine. Run ids are random, so
+    /// two machines' do not collide.
+    private func publishRuns() {
+        var merged: [String: ClaudeRun] = [:]
+        for (machine, runs) in machineRuns {
+            for (id, run) in runs {
+                var run = run
+                run.machine = machine
+                merged[id] = run
+            }
+        }
+        runs = merged
+    }
+
+    private func publishConnected() {
+        let names = links.filter(\.value.ready).keys.sorted()
+        if names != connectedNames { connectedNames = names }
     }
 
     private func update(_ connection: NWConnection, name: String, state: NWConnection.State) {
-        guard self.connection === connection else { return }
+        guard links[name]?.connection === connection else { return }
         switch state {
         case .ready:
-            connectedName = name
+            links[name]?.ready = true
+            publishConnected()
         case .failed, .cancelled, .waiting:
-            lose(connection)
+            lose(connection, name: name)
         default:
             break
         }
     }
 
-    /// Gives up `connection`, if it is still the one in use, and looks for the Mac again.
-    private func lose(_ connection: NWConnection) {
-        guard self.connection === connection else { return }
+    /// Gives up `connection`, if it is still the one in use for `name`, and looks for the machine
+    /// again. Its runs stay as last heard until it is connected to again.
+    private func lose(_ connection: NWConnection, name: String) {
+        guard links[name]?.connection === connection else { return }
         connection.cancel()
-        dropConnection()
-        scheduleRetry { $0.connectIfIdle() }
+        links[name] = nil
+        publishConnected()
+        scheduleRetry { $0.reconcile() }
     }
 
-    /// TCP with keepalive, so a Mac that went away without closing the connection (asleep, off the
-    /// network) is noticed within seconds rather than when TCP finally gives up.
+    /// Ends the connection to a machine no longer sent to.
+    private func drop(_ name: String) {
+        links[name]?.connection.cancel()
+        links[name] = nil
+        publishConnected()
+    }
+
+    /// TCP with keepalive, so a machine that went away without closing the connection (asleep, off
+    /// the network) is noticed within seconds rather than when TCP finally gives up.
     private static var parameters: NWParameters {
         let tcp = NWProtocolTCP.Options()
         tcp.connectionTimeout = 5
@@ -415,12 +454,6 @@ public final class PhoneInputSender: ObservableObject {
         tcp.keepaliveInterval = 2
         tcp.keepaliveCount = 3
         return NWParameters(tls: nil, tcp: tcp)
-    }
-
-    private func dropConnection() {
-        connection = nil
-        connectionName = nil
-        connectedName = nil
     }
 
     private func scheduleRetry(_ action: @escaping @MainActor (PhoneInputSender) -> Void) {

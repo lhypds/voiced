@@ -15,11 +15,42 @@ private func elapsed(_ run: ClaudeRun, now: Date) -> Double? {
     return (run.endedAt ?? now.timeIntervalSince1970) - startedAt
 }
 
-/// The Mac's Claude Code run of a sentence sent with Run, under its line in the transcript: what
+/// The Claude Code runs of a sentence sent with Run, under its line in the transcript, in one
+/// card: the run on each machine it was sent to, with a tab for each at the top of the card to
+/// switch between them when there are several.
+struct ClaudeRunCards: View {
+    @EnvironmentObject private var model: MobileTranscriber
+    /// The line's run on each machine it was sent to; never empty.
+    let runs: [ClaudeRun]
+    let labelWidth: CGFloat
+    let stacked: Bool
+    /// Opens the whole of the run shown.
+    let open: (ClaudeRun) -> Void
+
+    /// The machine whose tab is open; nil, or a machine without a run any more, shows the first.
+    @State private var selectedMachine: String?
+
+    var body: some View {
+        let run = runs.first { $0.machine == selectedMachine } ?? runs[0]
+        ClaudeRunCard(run: run, tabs: runs.count > 1 ? runs : [], select: { selectedMachine = $0.machine },
+                      labelWidth: labelWidth, stacked: stacked,
+                      connected: model.macLink.isConnected(to: run.machine),
+                      summary: model.runSummary(run),
+                      open: { open(run) }) { action in
+            model.macLink.send(ClaudeRunCommand(command: action, run: run.id, pending: run.pending?.id))
+        }
+    }
+}
+
+/// A machine's Claude Code run of a sentence sent with Run, under its line in the transcript: what
 /// it is doing now, or how it ended, with what Claude said last. A tool waiting for permission is
 /// allowed or denied right here. A tap opens the whole run.
 struct ClaudeRunCard: View {
     let run: ClaudeRun
+    /// The line's runs on every machine, when there are several: a tab for each, over the run.
+    var tabs: [ClaudeRun] = []
+    /// Opens another machine's tab.
+    var select: (ClaudeRun) -> Void = { _ in }
     let labelWidth: CGFloat
     let stacked: Bool
     let connected: Bool
@@ -57,8 +88,50 @@ struct ClaudeRunCard: View {
         .foregroundStyle(claudeAccent)
     }
 
+    /// A tab for each machine the line ran on, with a dot for how its run stands; the open one is
+    /// filled. They scroll sideways when there are more than fit.
+    private var tabBar: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 6) {
+                ForEach(tabs) { candidate in
+                    let isOpen = candidate.id == run.id
+                    Button { select(candidate) } label: {
+                        HStack(spacing: 5) {
+                            Circle().fill(tabColor(candidate)).frame(width: 6, height: 6)
+                            Text(verbatim: candidate.machine ?? "–")
+                                .font(.caption.weight(isOpen ? .semibold : .regular))
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .foregroundStyle(isOpen ? claudeAccent : .secondary)
+                        .background(Capsule().fill(claudeAccent.opacity(isOpen ? 0.2 : 0)))
+                        .overlay(Capsule().strokeBorder(claudeAccent.opacity(isOpen ? 0 : 0.3), lineWidth: 1))
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(isOpen ? .isSelected : [])
+                }
+            }
+        }
+        .scrollIndicators(.never)
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        .accessibilityIdentifier("claude-run-tabs")
+    }
+
+    /// A tab's dot: Claude's colour while its run goes on, orange while it waits to be allowed a
+    /// tool, then green, red or grey for done, failed or stopped.
+    private func tabColor(_ run: ClaudeRun) -> Color {
+        switch run.state {
+        case .queued, .running: run.pending != nil ? .orange : claudeAccent
+        case .done: .green
+        case .failed: .red
+        case .stopped: .secondary
+        }
+    }
+
     private var content: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if !tabs.isEmpty { tabBar }
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 ClaudeRunStatus(run: run)
                 Spacer(minLength: 4)
@@ -174,7 +247,7 @@ struct ClaudeRunSheet: View {
     @State private var expanded: Set<Int> = []
 
     private var run: ClaudeRun? { model.claudeRun(id: runID) }
-    private var connected: Bool { model.macLink.connectedName != nil }
+    private var connected: Bool { model.macLink.isConnected(to: run?.machine) }
 
     var body: some View {
         NavigationStack {
