@@ -1,0 +1,298 @@
+.page {
+  --voiced-ink: #000000;
+  --voiced-ground: #ffffff;
+  --voiced-accent: #4338ca;
+  --voiced-hover: #352ca1;
+  --voiced-muted: #6e6e6e;
+  --voiced-hairline: #e0e0e0;
+  --voiced-wash: #f2f2ff;
+  --voiced-tint: #e4e4ff;
+
+  width: 100%;
+  margin: 0;
+  padding: 0 var(--landing-gutter) 40px;
+  box-sizing: border-box;
+  color: var(--voiced-ink);
+  /* The app's tint washes the top of the page and fades into the ground,
+     like the coloured panel on its card in /apps. */
+  background:
+    linear-gradient(180deg, var(--voiced-tint) 0, var(--voiced-ground) 560px) no-repeat,
+    var(--voiced-ground);
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 1.6;
+  letter-spacing: var(--tracking-body);
+  -webkit-font-smoothing: antialiased;
+}
+
+.topbar {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 10px 0 0 0;
+  font-size: 13px;
+}
+
+.home {
+  color: var(--voiced-ink);
+  font-weight: 600;
+  text-decoration: none;
+  border-bottom: 1px solid var(--voiced-accent);
+}
+
+.home:hover {
+  background: var(--voiced-wash);
+}
+
+.crumb {
+  color: var(--voiced-muted);
+}
+
+/* Hero: the name and what it is on the left, the one button on the right. */
+.hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 32px;
+  padding: 72px 0 64px 0;
+}
+
+.wordmark {
+  margin: 0;
+  font-family: var(--font-project-title);
+  font-size: 68px;
+  font-weight: 700;
+  letter-spacing: var(--font-project-title-spacing);
+  line-height: 1;
+}
+
+.tagline {
+  margin: 18px 0 0 0;
+  max-width: 24em;
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: var(--tracking-heading);
+  line-height: 1.25;
+  text-wrap: balance;
+}
+
+.lede {
+  margin: 14px 0 0 0;
+  max-width: 40em;
+  font-size: 16px;
+  color: var(--voiced-muted);
+}
+
+/* Every button on the page is a pill. */
+.primary {
+  flex: none;
+  display: inline-block;
+  padding: 12px 26px;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: var(--tracking-heading);
+  text-align: center;
+  text-decoration: none;
+  color: #ffffff;
+  background: var(--voiced-accent);
+  border-radius: 980px;
+}
+
+.primary:hover { background: var(--voiced-hover); }
+
+.primary:focus-visible {
+  outline: 2px solid var(--voiced-accent);
+  outline-offset: 2px;
+}
+
+/* A part: a large centred title, then tiles. */
+.part { padding: 56px 0 24px; }
+
+.partTitle {
+  margin: 0 0 36px 0;
+  font-size: 44px;
+  font-weight: 700;
+  letter-spacing: var(--tracking-heading);
+  line-height: 1.1;
+  text-align: center;
+}
+
+.lines { text-align: center; }
+
+.lines p {
+  max-width: 26em;
+  margin: 0 auto;
+  padding: 10px 0;
+  font-size: 26px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: var(--tracking-heading);
+  text-wrap: balance;
+}
+
+.aim {
+  max-width: 38em;
+  margin: 24px auto 40px;
+  font-size: 17px;
+  text-align: center;
+  color: var(--voiced-muted);
+}
+
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+
+.tile,
+.tileWide,
+.how {
+  padding: 44px 32px 0;
+  overflow: hidden;
+  text-align: center;
+  background: var(--voiced-wash);
+  border-radius: 28px;
+}
+
+.tileWide { grid-column: 1 / -1; }
+
+/* The picture stands on the tile's bottom edge, however long the text over it. */
+.tile, .tileWide { display: flex; flex-direction: column; }
+
+.tile h3, .tileWide h3, .how h3 {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: var(--tracking-heading);
+  text-wrap: balance;
+}
+
+.tile p, .tileWide p {
+  max-width: 30em;
+  margin: 12px auto 0;
+  font-size: 16px;
+  color: var(--voiced-muted);
+}
+
+/* The two sides have no picture under them, so they close with their own room. */
+.tile:not(:has(.figure)) { padding-bottom: 44px; }
+.tile .sideName { font-size: 40px; }
+
+.figure { margin: auto -32px 0; padding-top: 20px; }
+.figure svg { display: block; width: 100%; height: auto; font-family: inherit; }
+.tileWide .figure svg { max-width: 860px; margin: 0 auto; }
+
+/* A screenshot of the app in place of a drawing: the window cut out on its
+   own, its corners already round, standing on the tile with room below. */
+.shotFigure { margin: auto 0 0; padding: 28px 0 36px; }
+.shotFigure img {
+  display: block;
+  width: 100%;
+  max-height: 440px;
+  object-fit: contain;
+  filter: drop-shadow(0 12px 24px rgba(0, 0, 0, 0.16));
+}
+
+/* The Mac and the iPhone together, under the title. */
+.heroShot { margin-top: 0; margin-bottom: 72px; }
+.heroShot img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 28px;
+}
+
+/* The same picture again in the wide tile: the picture runs off the
+   tile's foot like the drawings do, and its white ground takes the tile's tint. */
+.tileWide .shotFigure { padding-bottom: 0; }
+.tileWide .shotFigure img {
+  max-width: 860px;
+  height: 320px;
+  max-height: none;
+  object-fit: cover;
+  object-position: top;
+  margin: 0 auto;
+  filter: none;
+  mix-blend-mode: multiply;
+}
+
+.how { padding-bottom: 36px; text-align: left; }
+.how h3 { font-size: 24px; }
+
+.steps { margin: 18px 0 0 0; padding: 0; list-style: none; counter-reset: step; }
+
+.steps li {
+  position: relative;
+  padding: 7px 0 7px 38px;
+  counter-increment: step;
+}
+
+.steps li::before {
+  content: counter(step);
+  position: absolute;
+  left: 0;
+  top: 8px;
+  width: 24px;
+  height: 24px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 24px;
+  text-align: center;
+  color: var(--voiced-ground);
+  background: var(--voiced-accent);
+  border-radius: 50%;
+}
+
+.closing { padding: 48px 0 24px; text-align: center; }
+
+.footerLinks a {
+  color: var(--voiced-ink);
+  text-decoration: none;
+  border-bottom: 1px solid var(--voiced-hairline);
+}
+
+.footerLinks a:hover { border-color: var(--voiced-accent); }
+
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 14px;
+  padding-top: 28px;
+  border-top: 1px solid var(--voiced-hairline);
+  font-size: 13px;
+  color: var(--voiced-muted);
+}
+
+.footerLinks { display: flex; flex-wrap: wrap; gap: 18px; }
+
+/* Everything below the top bar keeps to a 1080px column; the bar itself
+   stays with the window edges. */
+.hero,
+.heroShot,
+.part,
+.footer {
+  max-width: 1080px;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+@media (max-width: 760px) {
+  .grid { grid-template-columns: minmax(0, 1fr); }
+  .partTitle { font-size: 34px; }
+  .lines p { font-size: 21px; }
+  .tile h3, .tileWide h3 { font-size: 24px; }
+}
+
+@media (max-width: 650px) {
+  .hero { display: block; padding: 48px 0 40px; }
+  .hero .primary { margin-top: 24px; }
+  .heroShot { margin-bottom: 48px; }
+  .heroShot img { border-radius: 22px; }
+  .tileWide .shotFigure img { height: 200px; }
+  .wordmark { font-size: 48px; }
+  .tagline { font-size: 21px; }
+  .tile, .tileWide, .how { padding: 32px 20px 0; border-radius: 22px; }
+  .how { padding-bottom: 28px; }
+  .figure { margin: auto -20px 0; padding-top: 16px; }
+}
+
+/* Colour beyond the button: selected text is marked in the tint. */
+.page ::selection { background: var(--voiced-tint); }

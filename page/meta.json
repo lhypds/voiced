@@ -1,0 +1,14 @@
+{
+  "name": "Voiced",
+  "seo": {
+    "blurb": "conversation notes, live transcription, translation, AI hints, voice control",
+    "title": "Voiced — local, real-time speech recognition for macOS",
+    "description": "Voiced is a native macOS app that transcribes a microphone or any audio input sentence by sentence, with Whisper models running on the Mac. Translate each sentence, replay its audio, and speak on an iPhone to type on the Mac.",
+    "category": "MultimediaApplication",
+    "os": "macOS, iOS",
+    "keywords": "speech recognition, live transcription, Whisper, WhisperKit, macOS, offline transcription, live captions, voice typing"
+  },
+  "repositories": [
+    { "github": "https://github.com/lhypds/voiced", "online": "", "download": "" }
+  ]
+}
