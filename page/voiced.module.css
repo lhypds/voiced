@@ -196,7 +196,7 @@
   display: block;
   width: 100%;
   height: auto;
-  border-radius: 28px;
+  border-radius: 16px;
 }
 
 /* The same picture again in the wide tile: the picture runs off the
@@ -285,7 +285,7 @@
   .hero { display: block; padding: 48px 0 40px; }
   .hero .primary { margin-top: 24px; }
   .heroShot { margin-bottom: 48px; }
-  .heroShot img { border-radius: 22px; }
+  .heroShot img { border-radius: 14px; }
   .tileWide .shotFigure img { height: 200px; }
   .wordmark { font-size: 48px; }
   .tagline { font-size: 21px; }
